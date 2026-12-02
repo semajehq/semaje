@@ -1,0 +1,11 @@
+{
+  "contractVersion": 1,
+  "dispatchId": "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "botInstanceId": "bot-7f3a",
+  "seq": 3,
+  "state": "failed",
+  "reason": "provider_blocked",
+  "step": "zoom.prejoin.captcha",
+  "detail": "Zoom showed a bot-detection CAPTCHA. semaje does not bypass it.",
+  "at": "2026-12-04T10:00:09.000Z"
+}
