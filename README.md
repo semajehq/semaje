@@ -45,10 +45,11 @@ pipeline, deployment, and docs. Everything else talks to it over HTTP.
 | [semaje-web](https://github.com/semajehq/semaje-web) | React web app (capture, library, meetings, model workshop) | `ghcr.io/semajehq/semaje-web` |
 | [semaje-extension](https://github.com/semajehq/semaje-extension) | browser extension for Chrome, Edge, Brave, Opera, Vivaldi, Arc, Firefox, Safari | release zips per browser |
 | [semaje-languages](https://github.com/semajehq/semaje-languages) | shared registry: 1,693 languages, every alias → one code | pip package (tagged) |
+| [semaje-meeting-bot](https://github.com/semajehq/semaje-meeting-bot) | optional bot that joins Meet, Teams, and Zoom (experimental) calls and records audio | `ghcr.io/semajehq/semaje-meeting-bot` |
 
 Each repo owns its code, tests, evals, CI, and release; the platform pins the
 versions it runs in `.env` (`SEMAJE_STT_VERSION`, `SEMAJE_TTS_VERSION`,
-`SEMAJE_WEB_VERSION`).
+`SEMAJE_WEB_VERSION`, `SEMAJE_MEETING_BOT_VERSION`).
 
 ## What it does
 
@@ -61,6 +62,10 @@ versions it runs in `.env` (`SEMAJE_STT_VERSION`, `SEMAJE_TTS_VERSION`,
 - **Library**: every transcript persisted, full-text and semantic search,
   revisions, glossary, exports, share links.
 - **Realtime**: streaming transcription over WebSocket for live mic and dictation.
+- **Meeting bot** (optional): a named bot joins Google Meet, Microsoft Teams, or Zoom
+  (experimental) once the host admits it, records the call, and transcribes it locally.
+  Add your calendar's iCal feed and it joins upcoming meetings by itself. See
+  [docs/meeting-bot.md](docs/meeting-bot.md).
 - **Browser extension**: dictate into any field, live-caption any tab,
   transcribe any page media, read text aloud, with enterprise force-install.
 - **Enterprise-ready**: SSO/OIDC, API keys with scopes, org tenancy, audit
