@@ -47,9 +47,34 @@ jobs:
           docker compose -f docker-compose.yml -f deploy/compose.workstation-gpu.yml config -q
           docker compose -f docker-compose.yml -f deploy/compose.server-gpu.yml config -q
 
+  postgres:
+    # Real-Postgres lane: row locks, concurrent callbacks, same-transaction pg-boss enqueue.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: semaje
+          POSTGRES_PASSWORD: semaje
+          POSTGRES_DB: semaje_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U semaje" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Meeting bot concurrency (real Postgres + pg-boss)
+        env:
+          TEST_DATABASE_URL: postgres://semaje:semaje@localhost:5432/semaje_test
+        run: npm run test:pg
+
   image:
     # API / worker / migrate image (one image, different commands).
-    needs: gate
+    needs: [gate, postgres]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

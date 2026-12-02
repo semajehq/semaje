@@ -534,6 +534,9 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     try {
       if (!req.file) return res.status(400).json({ error: 'No audio file provided.' })
       const idempotencyKey = String(req.body?.idempotencyKey || req.header('Idempotency-Key') || '') || undefined
+      if (idempotencyKey?.startsWith('meeting-bot:')) {
+        return res.status(400).json({ error: 'Idempotency keys starting with "meeting-bot:" are reserved.' })
+      }
       if (idempotencyKey) {
         const existing = await getPool().query(
           `SELECT * FROM jobs WHERE org_id = $1 AND ingest_key = $2`,

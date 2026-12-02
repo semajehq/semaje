@@ -73,7 +73,9 @@ swept by retention); then one transaction inserts the transcribe job (idempotenc
 `meeting-bot:<runId>`, `meetingBotRunId` in its metadata), sets `job_id` and state `processing`,
 writes the event, and sends the pg-boss job through the same connection (pg-boss `db` option), so
 the job row and the queue entry commit or roll back together. A repeat PUT returns the same `jobId`.
-Completion is matched by the run id in the job metadata, never by `meeting_bot_runs.job_id`.
+Completion requires a mutual link: the job's `meetingBotRunId`, the same org, and `run.job_id = job.id`
+(safe because the job row and the link are written in one transaction). Public job creation rejects
+`meeting-bot:` idempotency keys and strips `meetingBotRunId` from caller metadata.
 
 ### Owner
 

@@ -36,6 +36,17 @@ export async function enqueueTranscribeJob(
   options: { idempotencyKey?: string; captureMeta?: Record<string, unknown> } = {},
   pool: pg.Pool = getPool(),
 ) {
+  // `meeting-bot:` keys and meetingBotRunId metadata belong to services/meeting-bot only
+  // (it writes its jobs directly, in its own transaction). Public callers cannot claim them.
+  if (options.idempotencyKey?.startsWith('meeting-bot:')) {
+    const error = new Error('Idempotency keys starting with "meeting-bot:" are reserved.') as Error & { status?: number }
+    error.status = 400
+    throw error
+  }
+  if (options.captureMeta && 'meetingBotRunId' in options.captureMeta) {
+    const { meetingBotRunId: _reserved, ...rest } = options.captureMeta
+    options = { ...options, captureMeta: rest }
+  }
   if (options.idempotencyKey) {
     const existing = await pool.query(
       `SELECT * FROM jobs WHERE org_id = $1 AND ingest_key = $2`,

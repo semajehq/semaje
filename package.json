@@ -24,7 +24,8 @@
     "eval:smoke": "tsx services/evals/src/run.ts --profile smoke",
     "eval:stt:capture": "tsx services/evals/src/capture-stt.ts",
     "eval:full": "npm run eval:stt:capture && npm run eval:smoke -- --candidate .eval-results/stt-candidate.json && npm run eval:llm && npm run eval:realtime",
-    "workspace": "bash scripts/workspace.sh"
+    "workspace": "bash scripts/workspace.sh",
+    "test:pg": "node --import tsx --test --test-concurrency=1 \"services/meeting-bot/tests-pg/*.test.ts\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.650.0",
@@ -33,6 +34,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^5.2.1",
+    "ical.js": "^2.2.1",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.2.0",
     "node-pg-migrate": "^8.0.4",
@@ -44,6 +46,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.6",
