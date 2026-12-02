@@ -25,7 +25,8 @@
     "eval:stt:capture": "tsx services/evals/src/capture-stt.ts",
     "eval:full": "npm run eval:stt:capture && npm run eval:smoke -- --candidate .eval-results/stt-candidate.json && npm run eval:llm && npm run eval:realtime",
     "workspace": "bash scripts/workspace.sh",
-    "test:pg": "node --import tsx --test --test-concurrency=1 \"services/meeting-bot/tests-pg/*.test.ts\""
+    "test:pg": "node --import tsx --test --test-concurrency=1 \"services/meeting-bot/tests-pg/*.test.ts\"",
+    "eval:meeting-bot": "tsx services/meeting-bot/evals/live-e2e.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.650.0",

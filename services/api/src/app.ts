@@ -31,7 +31,7 @@ import {
   applyGlossary, cleanupPunctuation, speakerLabels, summarizeQuality,
 } from '../../transcripts/src/index.ts'
 import { enqueueTranscribeJob, getJob, listJobs, retryJob } from '../../jobs/src/index.ts'
-import { assertBotTransition, detectMeetingProvider } from '../../meeting-bot/src/index.ts'
+import { botClientFromEnv, botSecret, createMeetingBotRouter, isMeetingBotCallback, platformDeps, policyFromEnv, storageAudioStore } from '../../meeting-bot/src/index.ts'
 import {
   sttHealth, sttTranscribe, sttModels, sttDownloadModel,
   sttActivateModel, sttDeleteModel, sttLanguages, SttError,
@@ -108,7 +108,9 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       || 'http://localhost:5173,http://localhost:4173').split(','),
     credentials: true,
   }))
-  app.use(express.json({ limit: '2mb' }))
+  // Bot callbacks parse their own bodies with tighter limits (services/meeting-bot/src/routes.ts).
+  const jsonParser = express.json({ limit: '2mb' })
+  app.use((req, res, next) => isMeetingBotCallback(req.path) ? next() : jsonParser(req, res, next))
   // One id per request, echoed back and forwarded to STT/TTS so a single id
   // traces a request across every service's logs.
   app.use((req, res, next) => {
@@ -1020,84 +1022,11 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     } catch (e) { next(e) }
   })
 
-  // ── Meeting bot runs ──────────────────────────────────────
-  app.post('/api/meeting-bot/runs', requireAuth(), requireScope('transcribe'), rateLimit(), validate(CreateMeetingBotRunRequest), async (req, res, next) => {
-    try {
-      const p = req.principal!
-      let provider: 'zoom' | 'meet' | 'teams'
-      try {
-        provider = req.body.provider || detectMeetingProvider(req.body.joinUrl)
-      } catch {
-        return res.status(400).json({ error: 'Unsupported meeting provider. Use a Zoom, Google Meet, or Microsoft Teams URL.' })
-      }
-      const row = await getPool().query(
-        `INSERT INTO meeting_bot_runs (org_id, calendar_event_id, provider, join_url, state)
-         VALUES ($1, $2, $3, $4, 'invited')
-         RETURNING id, org_id, calendar_event_id, provider, join_url, state, job_id, transcript_id, error, created_at, updated_at, started_at, finished_at`,
-        [p.orgId, req.body.startsAt || '', provider, req.body.joinUrl],
-      )
-      res.status(201).json({ run: row.rows[0] })
-    } catch (e) { next(e) }
-  })
-
-  app.get('/api/meeting-bot/runs', requireAuth(), requireScope('read'), rateLimit(), async (req, res, next) => {
-    try {
-      const rows = await getPool().query(
-        `SELECT id, org_id, calendar_event_id, provider, join_url, state, job_id, transcript_id, error, created_at, updated_at, started_at, finished_at
-         FROM meeting_bot_runs WHERE org_id = $1 ORDER BY created_at DESC LIMIT 50`,
-        [req.principal!.orgId],
-      )
-      res.json({ runs: rows.rows })
-    } catch (e) { next(e) }
-  })
-
-  app.post('/api/meeting-bot/runs/:id/start', requireAuth(), requireScope('transcribe'), rateLimit(), async (req, res, next) => {
-    try {
-      const p = req.principal!
-      const found = await getPool().query(
-        `SELECT id, org_id, calendar_event_id, provider, join_url, state, job_id, transcript_id, error, created_at, updated_at, started_at, finished_at
-         FROM meeting_bot_runs WHERE org_id = $1 AND id = $2`,
-        [p.orgId, routeParam(req, 'id')],
-      )
-      const run = found.rows[0]
-      if (!run) return res.status(404).json({ error: 'Bot run not found' })
-      if (run.state !== 'invited') return res.status(409).json({ error: `Bot run is already ${run.state}.` })
-
-      assertBotTransition('invited', 'joined')
-      assertBotTransition('joined', 'recording')
-      assertBotTransition('recording', 'left')
-
-      const transcript = await createTranscript(p, {
-        title: `${String(run.provider).toUpperCase()} meeting bot notes`,
-        source: 'meeting',
-        task: 'meeting',
-        text: [
-          `Meeting bot joined ${run.join_url}.`,
-          '',
-          `Provider: ${run.provider}`,
-          'Status: local self-host run completed.',
-          '',
-          'Live media capture is ready to be attached once calendar and meeting-provider credentials are configured.',
-        ].join('\n'),
-        result: {
-          summary: 'The meeting bot lifecycle completed in local self-host mode.',
-          actionItems: [
-            'Connect Google, Zoom, or Microsoft credentials for live meeting media capture.',
-            'Route completed meeting notes from the Meetings notebook.',
-          ],
-        },
-      })
-
-      const updated = await getPool().query(
-        `UPDATE meeting_bot_runs
-         SET state = 'left', transcript_id = $3, started_at = COALESCE(started_at, now()), finished_at = now(), updated_at = now()
-         WHERE org_id = $1 AND id = $2
-         RETURNING id, org_id, calendar_event_id, provider, join_url, state, job_id, transcript_id, error, created_at, updated_at, started_at, finished_at`,
-        [p.orgId, routeParam(req, 'id'), transcript.id],
-      )
-      res.json({ run: updated.rows[0], transcript, mode: 'simulated' })
-    } catch (e) { next(e) }
-  })
+  // ── Meeting bot runs + calendar feeds (services/meeting-bot/contract.md) ──
+  app.use(createMeetingBotRouter({
+    deps: platformDeps(), bot: botClientFromEnv(), secret: botSecret(), store: storageAudioStore(), policy: policyFromEnv(),
+    requireAuth, requireScope, rateLimit, validate,
+  }))
 
   // ── Legacy sync transcribe (small files, no persistence) ───
   // Kept for the existing web UI + BYO-key mode. Auth applies in

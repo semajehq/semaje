@@ -18,6 +18,7 @@ import {
   applyGlossary, cleanupPunctuation, speakerLabels, summarizeQuality,
 } from '../../transcripts/src/quality.ts'
 import { getBoss, markJob, notifyWebhook, QUEUE_TRANSCRIBE } from './index.ts'
+import { notifyMeetingBotJobFinished, startMeetingBotWorker } from '../../meeting-bot/src/index.ts'
 // @ts-ignore — plain JS prompt library (single source of task prompts)
 import { buildPrompt } from '../../llm/src/prompts.js'
 
@@ -152,6 +153,7 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
     const done = await markJob(jobId, 'running', 'succeeded',
       { transcript_id: transcript.id, progress: 100 }, pool)
     if (done) {
+      await notifyMeetingBotJobFinished(done)
       logInfo('job.succeeded', { jobId, orgId: job.org_id, transcriptId: transcript.id, model: stt.model, runtimeSec: processingMeta.runtimeSec, realtimeFactor: processingMeta.realtimeFactor })
       await notifyWebhook(done)
       try {
@@ -166,6 +168,7 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
     logError('job.failed', { jobId, orgId: job.org_id, error: e.message })
     const failed = await markJob(jobId, 'running', 'failed', { error: e.message }, pool)
     if (failed) {
+      await notifyMeetingBotJobFinished(failed)
       await notifyWebhook(failed)
       try {
         await emitIntegrationEvent(principal, 'job.failed', {
@@ -189,5 +192,6 @@ export async function startWorker(): Promise<void> {
       }
     })
   }
+  await startMeetingBotWorker(boss)
   logInfo('worker.ready', { queue: QUEUE_TRANSCRIBE, concurrency })
 }

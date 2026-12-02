@@ -22,6 +22,7 @@ nav:
   - Home: index.md
   - Languages and accuracy: languages.md
   - Browser extension: https://github.com/semajehq/semaje-extension/blob/main/docs/browser-extension.md
+  - Meeting bot: meeting-bot.md
   - Low-cost operations: low-cost-operations.md
   - Quality evaluations: evaluations.md
   - Backup and restore: backup-restore.md

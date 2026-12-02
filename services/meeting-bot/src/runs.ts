@@ -311,6 +311,25 @@ export interface AudioStore {
   keyFor(orgId: string, blobId: string, ext: string): string
 }
 
+/**
+ * Cheap read-only gate run BEFORE the audio body is read, so unauthenticated or misdirected uploads
+ * never get buffered. acceptAudio re-checks everything under the row lock.
+ */
+export async function preAuthorizeAudio(q: Queryable, secret: string | null, runId: string, token: string, instanceId: string):
+  Promise<{ ok: true } | { ok: false, status: 401 | 409, body?: object }> {
+  if (!instanceId) return { ok: false, status: 401 }
+  const run = (await q.query<RunRow>(`SELECT * FROM meeting_bot_runs WHERE id = $1`, [runId])).rows[0] ?? null
+  const auth = checkCallbackAuth(run, token, secret, null, instanceId)
+  if (!auth.ok) {
+    // A terminal run inside its grace window may still answer a replay of an accepted upload.
+    if (auth.status === 409 && auth.error === 'run_terminal' && run?.job_id && run.bot_instance_id === instanceId) return { ok: true }
+    return auth.status === 401 ? { ok: false, status: 401 } : { ok: false, status: 409, body: { error: auth.error } }
+  }
+  if (run!.bot_instance_id !== instanceId) return { ok: false, status: 409, body: { error: 'superseded' } }
+  if (!['joined', 'recording', 'processing', 'complete'].includes(run!.state)) return { ok: false, status: 409, body: { error: 'illegal_transition' } }
+  return { ok: true }
+}
+
 export async function acceptAudio(
   deps: RunDeps, secret: string | null, store: AudioStore,
   a: { runId: string, token: string, instanceId: string, body: Buffer, mime: string, durationSec: number | null },
@@ -505,7 +524,9 @@ export async function runWatchdog(deps: RunDeps): Promise<Record<string, number>
   // Reconcile processing runs whose job finished while the worker hook was missed.
   const stuck = await q.query<{ id: string, org_id: string, status: string, transcript_id: string | null, error: string | null, capture_meta: any }>(
     `SELECT j.id, j.org_id, j.status, j.transcript_id, j.error, j.capture_meta FROM meeting_bot_runs r JOIN jobs j ON j.id = r.job_id
-     WHERE r.state = 'processing' AND j.status IN ('succeeded','failed') AND r.updated_at < now() - interval '2 minutes'`)
+     WHERE r.updated_at < now() - interval '2 minutes' AND (
+       (r.state = 'processing' AND j.status IN ('succeeded','failed'))
+       OR (r.state = 'failed' AND r.failure_reason = 'transcription_failed' AND j.status = 'succeeded'))`)
   out.reconciled = 0
   for (const job of stuck.rows) if (await onTranscribeJobFinished(deps, job)) out.reconciled += 1
   return out

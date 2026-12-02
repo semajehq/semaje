@@ -4,6 +4,7 @@
 #   docker compose -f docker-compose.yml -f compose.dev.yml up -d --build
 #
 # Paths are relative to this repo; override with SEMAJE_STT_SRC etc.
+# The meeting bot builds only when its profile is active: add --profile meeting-bot.
 services:
   stt:
     image: semaje-stt:dev
@@ -23,3 +24,7 @@ services:
       context: ${SEMAJE_WEB_SRC:-../semaje-web}
       args:
         VITE_AUTH_MODE: ${AUTH_ADAPTER:-single-user}
+  meeting-bot:
+    image: semaje-meeting-bot:dev
+    build:
+      context: ${SEMAJE_MEETING_BOT_SRC:-../semaje-meeting-bot}

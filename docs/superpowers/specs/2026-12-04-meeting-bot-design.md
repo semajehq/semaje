@@ -47,7 +47,8 @@ and audio-captured-rate per provider.
   disclosure are the operator's job, and the docs say so.
 - Bot is optional: the platform must run without it (`SEMAJE_MEETING_BOT_URL` unset -> API returns 503
   `meeting_bot_not_configured` on create, UI hides the invite form and shows how to enable it).
-- One meeting per bot container. Scale with `docker compose --profile meeting-bot up --scale meeting-bot=N`.
+- One meeting per bot container, one bot container per deployment in v1. Scaling replicas needs stop
+  requests routed to the owning instance (follow-up), so `--scale` is not supported yet.
 
 ## Approaches considered
 

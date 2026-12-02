@@ -435,3 +435,20 @@ test('a bot that reports after a lost 202 is recorded as accepted', async () => 
   await applyBotEvent(db, SECRET, run.id, body.runToken, { contractVersion: 1, dispatchId: body.dispatchId, botInstanceId: 'bot-a', seq: 1, state: 'joining', at: new Date().toISOString() })
   assert.ok((await state(run.id)).dispatched_at)
 })
+
+test('watchdog reconciles a processing run whose job FAILED while the hook was missed', async () => {
+  const { run, job } = await processingRun()
+  await db.q.query(`UPDATE jobs SET status = 'failed', error = 'stt down' WHERE id = $1`, [job.id])
+  await db.q.query(`UPDATE meeting_bot_runs SET updated_at = now() - interval '5 minutes' WHERE id = $1`, [run.id])
+  await runWatchdog(db)
+  assert.equal((await state(run.id)).failure_reason, 'transcription_failed')
+})
+
+test('watchdog recovers a transcription_failed run whose retried job succeeded while the hook was missed', async () => {
+  const { run, job } = await processingRun()
+  await onTranscribeJobFinished(db, { ...job, status: 'failed', error: 'stt down' })
+  await db.q.query(`UPDATE jobs SET status = 'succeeded', transcript_id = $2 WHERE id = $1`, [job.id, job.transcript_id])
+  await db.q.query(`UPDATE meeting_bot_runs SET updated_at = now() - interval '5 minutes' WHERE id = $1`, [run.id])
+  await runWatchdog(db)
+  assert.equal((await state(run.id)).state, 'complete')
+})
