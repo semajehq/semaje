@@ -128,6 +128,7 @@ test('start is idempotent, cancel works, viewers are refused, unknown runs are 4
   try { assert.equal((await call('POST', `/api/meeting-bot/runs/${run.id}/cancel`)).status, 403) } finally { role = 'owner' }
   const c = await (await call('POST', `/api/meeting-bot/runs/${run.id}/cancel`)).json() as any
   assert.equal(c.run.state, 'cancelled')
+  for (const k of ['org_id', 'dispatch_id', 'bot_instance_id', 'created_by', 'schedule_rev']) assert.equal(k in c.run, false, `cancel leaks ${k}`)
   assert.equal((await call('POST', `/api/meeting-bot/runs/${run.id}/cancel`)).status, 409)
   assert.equal((await call('GET', `/api/meeting-bot/runs/${crypto.randomUUID()}`)).status, 404)
 })
