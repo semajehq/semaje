@@ -140,3 +140,26 @@ succeeds, the run goes `failed -> processing -> complete` with an event noting t
   `STATUS:CANCELLED` -> `cancelled` if still `invited`.
 - The feed URL is a secret: AES-256-GCM with `DATA_ENCRYPTION_KEY` when set, never returned by the API
   (only host + label) or written to logs.
+
+## Public API (web / API-key clients)
+
+All org-scoped, session or API-key auth. Run object (`run`):
+`{ id, provider, join_url, title, bot_name, starts_at, state, failure_reason, error, job_id,
+transcript_id, feed_id, created_at, updated_at, started_at, finished_at }` (`error` = latest detail
+text; `failure_reason` is a `BotFailureReason` or null).
+
+| Call | Result |
+|---|---|
+| `GET /api/meeting-bot/status` | `{ configured, reachable, googleSignedIn, busy }` (`configured=false` when `SEMAJE_MEETING_BOT_URL` is unset) |
+| `GET /api/meeting-bot/runs` | `{ runs: run[], botConfigured }` newest first, max 50 |
+| `GET /api/meeting-bot/runs/:id` | `{ run, events: [{ state, reason, detail, step, at }] }` oldest event first |
+| `POST /api/meeting-bot/runs` body `CreateBotRunRequest` | `201 { run }` (dispatch now, or at `startsAt`); `400` bad URL; `503 { error: "meeting_bot_not_configured" }` |
+| `POST /api/meeting-bot/runs/:id/start` | `200 { run }` (idempotent, see Dispatch) |
+| `POST /api/meeting-bot/runs/:id/cancel` | `200 { run }`; invited -> `cancelled`; active -> bot told to leave (state follows via events); past recording -> `409` |
+| `GET /api/calendar-feeds` | `{ feeds: [{ id, label, host, enabled, bot_name, timezone, last_polled_at, last_error, upcoming_count, created_at }] }` (never the URL) |
+| `POST /api/calendar-feeds` body `CreateCalendarFeedRequest` | `201 { feed }` (polls once immediately; `last_error` set if the fetch failed) |
+| `PATCH /api/calendar-feeds/:id` body `UpdateCalendarFeedRequest` | `200 { feed }` |
+| `DELETE /api/calendar-feeds/:id` | `204`; its still-`invited` runs become `cancelled` |
+| `POST /api/calendar-feeds/:id/poll` | `200 { feed }` poll now |
+
+The old simulated behaviour (`/start` returning `{ run, transcript, mode: "simulated" }`) is removed.
