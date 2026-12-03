@@ -12,7 +12,8 @@ into `test/contract-fixtures/`; both repos run the same fixture test. A change b
 ```
 invited ─> joining ─> lobby ─> joined ─> recording ─> processing ─> complete
    │          │         │        │           │             │
-   └> cancelled└────────┴────────┴───────────┴─────────────┴──> failed (reason code)
+   │          │         │        └───────────┴─────────────┴──> failed (reason code)
+   └──────────┴─────────┴──> cancelled (platform-only; also failed from any of these)
 ```
 
 `joining -> joined` is allowed directly (no lobby), and `joined -> processing` (audio uploaded before
@@ -99,10 +100,15 @@ No row -> skip (cancelled, moved, or already running). Then POST to the bot with
 the run fails with `bot_unavailable`. Retries reuse the same `dispatchId` and token. Before each retry
 the handler re-reads the run and stops if it left `invited` (the bot already reported).
 
-Cancel: `POST /api/meeting-bot/runs/:id/cancel` sets `cancelled` with
-`UPDATE ... WHERE state = 'invited'` under the run lock. If the run is already active, the API calls the
-bot's `/stop` instead (the meeting is still transcribed up to that point); a run that is past
-`recording` cannot be cancelled. `POST .../start` is idempotent: `invited` -> bump `schedule_rev`,
+Cancel: `POST /api/meeting-bot/runs/:id/cancel` under the run lock:
+- `invited`, `joining`, `lobby` -> `cancelled` (nothing recorded yet). If a bot was claimed the API also
+  calls its `/stop`; the bot's next event gets `409 run_terminal` and it leaves without uploading.
+- `joined`, `recording` -> the API calls `/stop`; the bot leaves and uploads what it recorded.
+- `processing` and terminal states -> `409`.
+
+`POST /v1/runs` with a `dispatchId` the bot already finished CAN arrive: a retry claims the run while
+it is still `invited`, then its HTTP request may land after the first attempt finished. The bot must
+answer `202` without starting another run for that `dispatchId`. `POST .../start` is idempotent: `invited` -> bump `schedule_rev`,
 dispatch now, unless it is already an immediate dispatch (`starts_at <= now`, not yet past its
 deadline) -> unchanged; anything else -> `200 {run}` unchanged. Rescheduling (calendar move) clears
 `dispatch_id`/`dispatched_at`, bumps `schedule_rev`, and calls the bot's `/stop` if a claim existed.
@@ -157,7 +163,7 @@ text; `failure_reason` is a `BotFailureReason` or null).
 | `GET /api/meeting-bot/runs/:id` | `{ run, events: [{ state, reason, detail, step, at }] }` oldest event first |
 | `POST /api/meeting-bot/runs` body `CreateBotRunRequest` | `201 { run }` (dispatch now, or at `startsAt`); `400` bad URL; `503 { error: "meeting_bot_not_configured" }` |
 | `POST /api/meeting-bot/runs/:id/start` | `200 { run }` (idempotent, see Dispatch) |
-| `POST /api/meeting-bot/runs/:id/cancel` | `200 { run }`; invited -> `cancelled`; active -> bot told to leave (state follows via events); past recording -> `409` |
+| `POST /api/meeting-bot/runs/:id/cancel` | `200 { run }`; invited/joining/lobby -> `cancelled` at once; joined/recording -> bot told to leave and state follows via events (`502 { error, run }` if the bot does not confirm); processing or terminal -> `409` |
 | `GET /api/calendar-feeds` | `{ feeds: [{ id, label, host, enabled, bot_name, timezone, last_polled_at, last_error, upcoming_count, created_at }] }` (never the URL) |
 | `POST /api/calendar-feeds` body `CreateCalendarFeedRequest` | `201 { feed }` (polls once immediately; `last_error` set if the fetch failed) |
 | `PATCH /api/calendar-feeds/:id` body `UpdateCalendarFeedRequest` | `200 { feed }` |

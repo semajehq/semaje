@@ -89,8 +89,12 @@ export const BotDispatchRequest = z.object({
   provider: BotProvider,
   joinUrl: z.string().max(4096),
   botName: z.string().min(1).max(64),
-  /** Base URL the bot calls back on, e.g. http://api:3001 */
-  callbackBaseUrl: z.string().url(),
+  /** Base URL the bot calls back on, e.g. http://api:3001. http(s) only, no credentials. */
+  callbackBaseUrl: z.string().url().refine(v => {
+    let u: URL
+    try { u = new URL(v) } catch { return false } // zod runs refinements even after .url() fails
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password
+  }, 'callbackBaseUrl must be http(s) without credentials'),
   /** Bearer token for the callbacks: HMAC(secret, runId|dispatchId). Same value on every retry. */
   runToken: z.string().min(32).max(256),
   lobbyTimeoutSec: z.number().int().min(30).max(3600).default(600),
@@ -167,8 +171,9 @@ export type BotStatus = z.infer<typeof BotStatus>
  */
 export const BOT_RUN_TRANSITIONS: Record<BotRunState, readonly BotRunState[]> = {
   invited: ['joining', 'failed', 'cancelled'],
-  joining: ['lobby', 'joined', 'failed'],
-  lobby: ['joined', 'failed'],
+  // cancelled from joining/lobby is platform-only: the user stopped the bot before it got in.
+  joining: ['lobby', 'joined', 'failed', 'cancelled'],
+  lobby: ['joined', 'failed', 'cancelled'],
   joined: ['recording', 'processing', 'failed'],
   recording: ['processing', 'failed'],
   processing: ['complete', 'failed'],
@@ -177,7 +182,7 @@ export const BOT_RUN_TRANSITIONS: Record<BotRunState, readonly BotRunState[]> = 
   cancelled: [],
 }
 
-/** States a bot event may move a run out of. */
+/** States a bot event may move a run out of. Bots never report `cancelled` (not in BotReportedState). */
 export const BOT_OWNED_STATES: readonly BotRunState[] = ['invited', 'joining', 'lobby', 'joined', 'recording']
 
 /**

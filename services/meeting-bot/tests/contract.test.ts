@@ -101,3 +101,12 @@ test('calendar feeds validate IANA time zones', () => {
   assert.equal(CreateCalendarFeedRequest.safeParse({ ...base, timezone: 'Mars/Olympus' }).success, false)
   assert.equal(CreateCalendarFeedRequest.parse(base).timezone, 'UTC')
 })
+
+test('callbackBaseUrl must be http(s) without credentials; default port is normalized away', async () => {
+  const { BotDispatchRequest: D } = await import('../../../packages/schemas/src/meeting-bot.ts')
+  const base = JSON.parse(readFileSync(join(dir, 'dispatch.valid.json'), 'utf8'))
+  for (const bad of ['ftp://api:3001', 'http://u:p@api:3001', 'file:///etc/passwd', 'javascript:alert(1)']) {
+    assert.equal(D.safeParse({ ...base, callbackBaseUrl: bad }).success, false, bad)
+  }
+  assert.equal(parseMeetingUrl('https://meet.google.com:443/abc-defg-hij')?.url, 'https://meet.google.com/abc-defg-hij')
+})

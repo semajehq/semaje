@@ -452,3 +452,13 @@ test('watchdog recovers a transcription_failed run whose retried job succeeded w
   await runWatchdog(db)
   assert.equal((await state(run.id)).state, 'complete')
 })
+
+test('cancel before admission (joining/lobby) ends the run; the bot is stopped and its next event is run_terminal', async () => {
+  const { run, bot, ev } = await dispatched()
+  await ev('joining'); await ev('lobby')
+  const res = await cancelRun(db, bot, db.orgId, run.id)
+  assert.equal(res.status, 200)
+  assert.equal((res.run as any).state, 'cancelled')
+  assert.deepEqual(bot.calls.stop, [run.id])
+  assert.deepEqual(await ev('lobby'), { status: 409, body: { error: 'run_terminal' } })
+})

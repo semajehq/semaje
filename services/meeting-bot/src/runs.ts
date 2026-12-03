@@ -452,6 +452,15 @@ export async function cancelRun(deps: RunDeps, bot: BotClient, orgId: string, id
       await addEvent(q, run, { state: 'cancelled', step: 'platform.cancelled', source: 'platform' })
       return { status: 200 as const, run: row, stop: Boolean(run.dispatch_id) }
     }
+    if (run.state === 'joining' || run.state === 'lobby') {
+      // Not admitted yet, nothing recorded: the run ends here. The bot's next event gets
+      // 409 run_terminal and it leaves; /stop below makes that immediate.
+      const row = (await q.query<RunRow>(
+        `UPDATE meeting_bot_runs SET state = 'cancelled', terminal_at = now(), finished_at = now(), updated_at = now()
+         WHERE id = $1 RETURNING *`, [run.id])).rows[0]
+      await addEvent(q, run, { state: 'cancelled', step: 'platform.cancelled_before_admission', source: 'platform' })
+      return { status: 200 as const, run: row, stop: true }
+    }
     if (BOT_ACTIVE.includes(run.state)) {
       await addEvent(q, run, { state: run.state, step: 'platform.stop_requested', detail: 'Asked the bot to leave and transcribe what it recorded.', source: 'platform' })
       return { status: 200 as const, run, stop: true }
