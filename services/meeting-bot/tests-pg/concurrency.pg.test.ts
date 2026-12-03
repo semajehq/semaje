@@ -94,13 +94,18 @@ test('ten concurrent audio uploads on separate connections -> one job row, one q
   assert.equal(job.input.audioBlobId, runRow.audio_blob_id)
 })
 
-test('cancel racing the first joining event: never both "cancelled" and an accepted join', { skip }, async () => {
+test('cancel racing the first joining event: the run ends cancelled and no bot event lands after the cancel', { skip }, async () => {
+  // Since contract d9c857a, cancel before admission (invited/joining/lobby) always ends the run.
   for (let i = 0; i < 15; i += 1) {
     const { run, ev } = await dispatched()
     const [joined, cancelled] = await Promise.all([ev('joining'), cancelRun(deps, bot, orgId, run.id)])
     const final = (await pool.query(`SELECT state FROM meeting_bot_runs WHERE id = $1`, [run.id])).rows[0].state
-    if (final === 'cancelled') assert.deepEqual(joined, { status: 409, body: { error: 'run_terminal' } }, `iteration ${i}`)
-    else { assert.equal(final, 'joining'); assert.equal(joined.status, 204); assert.equal(cancelled.status, 200) }
+    assert.equal(final, 'cancelled', `iteration ${i}`)
+    assert.equal(cancelled.status, 200)
+    const order = (await pool.query(`SELECT state FROM meeting_bot_run_events WHERE run_id = $1 ORDER BY id`, [run.id])).rows.map(r => r.state)
+    assert.equal(order.at(-1), 'cancelled', `iteration ${i}: nothing after the cancel (${order.join(',')})`)
+    if (joined.status === 204) assert.deepEqual(order, ['invited', 'joining', 'cancelled'])
+    else { assert.deepEqual(joined, { status: 409, body: { error: 'run_terminal' } }); assert.deepEqual(order, ['invited', 'cancelled']) }
   }
 })
 
