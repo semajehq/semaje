@@ -33,6 +33,13 @@ x-app-env: &app-env
   SMTP_URL: ${SMTP_URL:-}
   SMTP_FROM: ${SMTP_FROM:-semaje@localhost}
   SERVE_FRONTEND: "false"
+  # Meeting bot (optional; services/meeting-bot/contract.md). Enable with --profile meeting-bot and
+  # SEMAJE_MEETING_BOT_URL=http://meeting-bot:3000 plus a 32+ char SEMAJE_MEETING_BOT_SECRET.
+  SEMAJE_MEETING_BOT_URL: ${SEMAJE_MEETING_BOT_URL:-}
+  SEMAJE_MEETING_BOT_SECRET: ${SEMAJE_MEETING_BOT_SECRET:-}
+  SEMAJE_INTERNAL_API_URL: http://api:3001
+  DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+  SEMAJE_ICS_ALLOWED_PRIVATE_HOSTS: ${SEMAJE_ICS_ALLOWED_PRIVATE_HOSTS:-}
 
 x-app-volumes: &app-volumes
   - blobdata:/data/blobs
@@ -234,7 +241,23 @@ services:
     ports:
       - "${WEB_HOST_PORT:-8080}:80"
 
+  meeting-bot:
+    # Optional: joins Meet / Teams / Zoom (experimental) as a named participant and records audio.
+    # docker compose --profile meeting-bot up -d   (see docs/meeting-bot.md)
+    image: ghcr.io/semajehq/semaje-meeting-bot:${SEMAJE_MEETING_BOT_VERSION:-1.0.0}
+    profiles: ["meeting-bot"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SEMAJE_MEETING_BOT_SECRET: ${SEMAJE_MEETING_BOT_SECRET:-}
+    volumes:
+      - meetingbotdata:/data
+    shm_size: 1gb
+
 volumes:
+  meetingbotdata:
   pgdata:
   blobdata:
   exports:

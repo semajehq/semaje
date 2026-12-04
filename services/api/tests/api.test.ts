@@ -273,44 +273,37 @@ test('export validates format', async () => {
   assert.equal(res.status, 400)
 })
 
-test('meeting bot invite creates an org-scoped invited run', async () => {
+test('meeting bot router is mounted: create says not configured when the bot is not deployed', async () => {
+  // Full run lifecycle is covered in services/meeting-bot/tests (real SQL on PGlite).
   const create = await fetch(`${base}/api/meeting-bot/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
     body: JSON.stringify({ joinUrl: 'https://meet.google.com/abc-defg-hij', title: 'Weekly review' }),
   })
-  assert.equal(create.status, 201)
-  const body = await create.json() as { run: { provider: string; state: string; join_url: string } }
-  assert.equal(body.run.provider, 'meet')
-  assert.equal(body.run.state, 'invited')
-  assert.equal(body.run.join_url, 'https://meet.google.com/abc-defg-hij')
-
-  const list = await fetch(`${base}/api/meeting-bot/runs`, {
-    headers: { Authorization: `Bearer ${tokenA}` },
-  })
-  const listed = await list.json() as { runs: unknown[] }
-  assert.equal(listed.runs.length, 1)
-})
-
-test('meeting bot start completes a run and creates meeting notes', async () => {
-  const create = await fetch(`${base}/api/meeting-bot/runs`, {
+  assert.equal(create.status, 503)
+  assert.equal((await create.json() as { error: string }).error, 'meeting_bot_not_configured')
+  const bad = await fetch(`${base}/api/meeting-bot/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
-    body: JSON.stringify({ joinUrl: 'https://meet.google.com/def-ghij-klm', title: 'Customer call' }),
+    body: JSON.stringify({ joinUrl: 'https://example.com/not-a-meeting' }),
   })
-  assert.equal(create.status, 201)
-  const { run } = await create.json() as { run: { id: string } }
+  assert.equal(bad.status, 400)
+  const unauth = await fetch(`${base}/api/meeting-bot/runs`)
+  assert.equal(unauth.status, 401)
+})
 
-  const start = await fetch(`${base}/api/meeting-bot/runs/${run.id}/start`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${tokenA}` },
+test('bot event callbacks bypass the 2 MB global parser and keep their own 64 KB limit', async () => {
+  const big = JSON.stringify({ detail: 'x'.repeat(100 * 1024) })
+  const res = await fetch(`${base}/api/meeting-bot/runs/${crypto.randomUUID()}/events`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer mbt_x' }, body: big,
   })
-  assert.equal(start.status, 200)
-  const body = await start.json() as { run: { state: string; transcript_id: string }; transcript: { source: string; task: string; text: string }; mode: string }
-  assert.equal(body.mode, 'simulated')
-  assert.equal(body.run.state, 'left')
-  assert.equal(body.run.transcript_id, T_ID)
-  assert.equal(body.transcript.source, 'meeting')
-  assert.equal(body.transcript.task, 'meeting')
-  assert.match(body.transcript.text, /Meeting bot joined/)
+  assert.equal(res.status, 413)
+  const small = await fetch(`${base}/api/meeting-bot/runs/${crypto.randomUUID()}/events`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer mbt_x' }, body: '{"state":"joining"}',
+  })
+  assert.equal(small.status, 400, 'small bodies still parse (and fail schema validation)')
+  for (const variant of [`/api/meeting-bot/runs/${crypto.randomUUID()}/events/`, `/API/Meeting-Bot/runs/${crypto.randomUUID()}/EVENTS`]) {
+    const r = await fetch(base + variant, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer mbt_x' }, body: big })
+    assert.equal(r.status, 413, variant)
+  }
 })

@@ -300,14 +300,9 @@ export const RetentionPolicyRequest = z.object({
   deleteAudio: z.boolean().default(true),
 })
 
-export const MeetingProvider = z.enum(['zoom', 'meet', 'teams'])
-export const CreateMeetingBotRunRequest = z.object({
-  joinUrl: z.string().url(),
-  title: z.string().min(1).max(300).optional(),
-  startsAt: z.string().datetime().optional(),
-  provider: MeetingProvider.optional(),
-})
-export type CreateMeetingBotRunRequest = z.infer<typeof CreateMeetingBotRunRequest>
+// Meeting bot contract lives in ./meeting-bot.ts (services/meeting-bot/contract.md).
+export * from './meeting-bot.ts'
+export { BotProvider as MeetingProvider, CreateBotRunRequest as CreateMeetingBotRunRequest } from './meeting-bot.ts'
 
 // ── Realtime WS protocol (services/realtime/contract.md) ─────
 export const RTClientStart = z.object({

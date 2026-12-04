@@ -60,3 +60,17 @@ test('webhook retry delay backs off with a cap', () => {
   assert.equal(nextWebhookDelayMs(3), 8000)
   assert.equal(nextWebhookDelayMs(20), 60000)
 })
+
+test('public job creation cannot use the meeting-bot key namespace or forge a run link', async () => {
+  const { enqueueTranscribeJob } = await import('../src/index.ts')
+  const principal = { userId: '11111111-1111-4111-8111-111111111111', orgId: '22222222-2222-4222-8222-222222222222', role: 'owner' as const, scopes: [], via: 'jwt' as const }
+  const input = { audioBlobId: '33333333-3333-4333-8333-333333333333', task: 'transcription' as const, options: {}, source: 'upload' as const }
+  const never = { query() { throw new Error('must not reach the database') } } as any
+  await assert.rejects(enqueueTranscribeJob(principal, input, null, { idempotencyKey: 'meeting-bot:abc' }, never), /reserved/)
+  const seen: unknown[][] = []
+  const fake = { async query(_t: string, v: unknown[] = []) { seen.push(v); return { rows: [{ count: 0, id: 'j1' }] } } } as any
+  await enqueueTranscribeJob(principal, input, null, { captureMeta: { meetingBotRunId: 'x', note: 'ok' } }, fake).catch(() => {})
+  const insert = seen.find(v => typeof v[5] === 'string' && String(v[5]).includes('note'))
+  assert.ok(insert, 'insert ran')
+  assert.doesNotMatch(String(insert![5]), /meetingBotRunId/)
+})

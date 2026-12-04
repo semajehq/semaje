@@ -1,0 +1,13 @@
+{
+  "contractVersion": 1,
+  "runId": "5b0f3f7e-8c1a-4d2e-9f00-1a2b3c4d5e6f",
+  "joinUrl": "https://evil.example.com/abc-defg-hij",
+  "botName": "semaje notetaker",
+  "callbackBaseUrl": "http://api:3001",
+  "runToken": "mbt_0123456789abcdef0123456789abcdef0123456789abcdef",
+  "lobbyTimeoutSec": 600,
+  "maxDurationSec": 14400,
+  "aloneTimeoutSec": 120,
+  "dispatchId": "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "provider": "meet"
+}
