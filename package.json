@@ -1,6 +1,7 @@
 {
   "name": "semaje",
   "version": "2.0.0",
+  "license": "Apache-2.0",
   "description": "semaje platform: API, jobs, realtime, transcript library, auth, local LLM tasks, deploy. Speech, web, and extension live in their own repos.",
   "type": "module",
   "private": true,

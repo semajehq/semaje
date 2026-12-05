@@ -116,6 +116,10 @@ tests live in their repos.
 
 ## Licenses
 
+semaje's own code: **Apache-2.0** for this repo, semaje-stt, semaje-web, semaje-extension and
+semaje-languages; **GPL-3.0-or-later** for semaje-tts (it runs piper-tts, which is GPL, in the same
+process); **MIT** for semaje-meeting-bot (inherited from its upstream, screenappai/meeting-bot).
+
 Every model and runtime semaje uses is open source and keeps its own license
 (table above). MMS-TTS weights are non-commercial and stay disabled unless an
 operator enables them. Each Piper voice records its dataset license in
