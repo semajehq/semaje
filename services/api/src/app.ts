@@ -285,11 +285,14 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     } catch (e) { next(e) }
   })
 
-  app.post('/api/auth/refresh', async (req, res, next) => {
+  app.post('/api/auth/refresh', (req, res) => {
+    let principal: Principal
     try {
-      const p = verifyToken(String(req.body?.refreshToken || ''), 'refresh')
-      res.json({ accessToken: signAccessToken(p) })
-    } catch (e) { next(e) }
+      principal = verifyToken(String(req.body?.refreshToken || ''), 'refresh')
+    } catch {
+      return res.status(401).json({ error: 'Please sign in again.' })
+    }
+    res.json({ accessToken: signAccessToken(principal) })
   })
 
   app.post('/api/auth/invites/accept', rateLimit(), validate(AcceptInviteRequest), async (req, res, next) => {
