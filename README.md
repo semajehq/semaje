@@ -81,6 +81,14 @@ deploy/semaje cpu up              # or workstation-gpu / server-gpu
 open http://localhost:8080
 ```
 
+The default workspace has **no login**. Compose binds the web app, API and
+Postgres to `127.0.0.1` only, including on upgrades. For remote personal use,
+tunnel port 8080 over SSH. For a team, configure `AUTH_ADAPTER=local-db`,
+replace the example secrets and use an HTTPS reverse proxy. Only change
+`WEB_BIND_IP`, `API_BIND_IP` or `POSTGRES_BIND_IP` if you intend to expose
+that service. Keep the database private. Outside Docker, the API listens on
+loopback too; set `API_LISTEN_HOST` to override the native listener.
+
 Compose pulls the released STT, TTS, and web images and builds the platform.
 The first start downloads the speech models (about 1.5 GB on CPU) before
 reporting ready. Then install the

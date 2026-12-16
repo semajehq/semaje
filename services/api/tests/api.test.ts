@@ -136,6 +136,14 @@ after(async () => {
   process.env.AUTH_ADAPTER = 'single-user'
 })
 
+test('a missing refresh token returns a sign-in response, not a server failure', async () => {
+  const response = await fetch(`${base}/api/auth/refresh`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  })
+  assert.equal(response.status, 401)
+  assert.deepEqual(await response.json(), { error: 'Please sign in again.' })
+})
+
 test('health endpoint answers without auth', async () => {
   const res = await fetch(`${base}/api/health`)
   assert.equal(res.status, 200)

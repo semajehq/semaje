@@ -57,7 +57,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-semaje}
       POSTGRES_DB: semaje
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
+      - "${POSTGRES_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -87,7 +87,17 @@ services:
       - sttmodels:/models
       - ./data/observability:/data/observability
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8011/health/ready', timeout=3).status == 200 else 1)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, urllib.request
+          token = os.getenv('STT_API_TOKEN', '').strip()
+          headers = {'Authorization': 'Bearer ' + token} if token else {}
+          req = urllib.request.Request('http://127.0.0.1:8011/health/ready', headers=headers)
+          with urllib.request.urlopen(req, timeout=3) as response:
+              raise SystemExit(0 if response.status == 200 else 1)
       interval: 15s
       timeout: 5s
       retries: 40
@@ -166,7 +176,7 @@ services:
     environment: *app-env
     volumes: *app-volumes
     ports:
-      - "${API_HOST_PORT:-3001}:3001"
+      - "${API_BIND_IP:-127.0.0.1}:${API_HOST_PORT:-3001}:3001"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 15s
@@ -239,7 +249,7 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "${WEB_HOST_PORT:-8080}:80"
+      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_HOST_PORT:-8080}:80"
 
   meeting-bot:
     # Optional: joins Meet / Teams / Zoom (experimental) as a named participant and records audio.
