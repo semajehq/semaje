@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts
 
 FROM dependencies AS app
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production API_LISTEN_HOST=0.0.0.0
 COPY . .
 RUN mkdir -p /data/blobs /data/exports /data/logs
 EXPOSE 3001

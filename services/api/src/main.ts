@@ -25,8 +25,10 @@ if (process.env.SERVE_FRONTEND !== 'false') {
 const server = createServer(app)
 attachRealtime(server)
 
-server.listen(PORT, async () => {
-  logInfo('api.ready', { port: PORT, websocketPath: '/ws' })
+server.listen(PORT, process.env.API_LISTEN_HOST || '127.0.0.1', async () => {
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
+  logInfo('api.ready', { host: address.address, port: address.port, websocketPath: '/ws' })
   if ((process.env.AUTH_ADAPTER || 'single-user') === 'single-user') {
     try { await ensureSeed(); logInfo('auth.ready', { adapter: 'single-user', seeded: true }) }
     catch (e: any) { logWarn('auth.seed_pending', { adapter: 'single-user', error: e.message }) }
