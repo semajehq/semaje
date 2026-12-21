@@ -1,8 +1,39 @@
 # Languages and accuracy
 
-semaje recognizes speech in **1,693 languages** and speaks in about **1,100**
-(58 with commercially licensed voices out of the box). This page explains how a
-language is handled, what accuracy to expect, and how to improve it.
+The language list has **1,693 entries**. That number is a catalog, not a promise
+that each one transcribes well. This page separates three things and never uses
+one as evidence for another:
+
+| | What it means | Count (default install: Whisper + `omniASR_CTC_300M_v2`) |
+|---|---|---|
+| **Listed** | An entry in the shared registry | 1,693 |
+| **Routed** | Requests go to an installed engine whose own language list includes it | 1,674 (1,642 Omnilingual, 32 Whisper) |
+| **Measured** | Transcription accuracy reproduced on real, licensed speech | a handful, below |
+
+The 19 listed-but-not-routed entries come only from the MMS-TTS voice list
+(for example `ara_Arab`, `sqi_Latn`, `azj_Latn`, `zlm_Latn`, `kxv_Latn`). No
+recognition engine knows them, and the STT service refuses them with a clear
+error rather than guessing. Several duplicate a routed entry: use `arb_Arab`
+(Arabic), `als_Latn` (Albanian), `aze_Latn` (Azerbaijani) or `zsm_Latn` (Malay).
+
+Two facts limit what "routed" says:
+
+- **The default Omnilingual model ignores the language.** `omniASR_CTC_300M_v2` is
+  a CTC model; the language you pick only decides the engine, not the decoding
+  (`omnilingual_asr` pipeline: "ignored when performing inference with CTC"). A
+  routed language is one in the model's training list, nothing more. The LLM
+  variants (`omniASR_LLM_*`) do take the language as a hint; they are not
+  installed by default.
+- **The Whisper "strong" list assumes large models.** It comes from Whisper
+  large-v2/v3 results. The default CPU install runs Whisper `base`, which is much
+  less accurate on the same languages. Measure before relying on it.
+
+Speech synthesis: the registry lists about 1,100 languages with some voice, but
+a language only has read-aloud on a server when a voice for it is installed and
+its license is allowed there. `/api/languages` reports that (`tts.voices`), and
+`tts.catalog` the voices that could be installed.
+
+Reproduce the counts with `scripts/language_coverage_audit.py` (usage in its header).
 
 ## How a language is handled
 
@@ -36,6 +67,10 @@ or per deployment (`STT_ROUTING`).
 | License | MIT | Apache-2.0 |
 
 ## Measured accuracy
+
+Read these as small spot checks, not general accuracy: each row is a few
+utterances of read speech, on the smallest models. A language not in a table
+has not been measured.
 
 Google FLEURS test set (CC-BY-4.0), 5 utterances per language, **smallest
 models on a laptop CPU** (Apple M4): Whisper `base` int8 and
@@ -101,7 +136,8 @@ Switch models live in **Platform → Model workshop**, or with
 
 | Source | Languages | License | Enabled |
 |---|---|---|---|
-| Piper | 58 locales, incl. Swahili, Nepali, Hindi, Bengali, Urdu, Kurdish, Telugu, Malayalam | GPL-3.0 engine; dataset license per voice | default |
+| Piper | 58 locales, incl. Nepali, Hindi, Bengali, Urdu, Kurdish, Telugu, Malayalam | GPL-3.0 engine; dataset license per voice | default (voices must be installed) |
+| Piper, non-commercial datasets | incl. Swahili (`sw_CD-lanfrica-medium`: "non-profit, educational, and public benefit purposes") | per voice | `TTS_ALLOW_NONCOMMERCIAL=true` |
 | MMS-TTS | ~1,100, incl. Kikuyu, Yoruba, Amharic, Hausa, Luganda, Somali, Kinyarwanda, Tigrinya, Akan, Ewe | **CC-BY-NC-4.0** (non-commercial) | `TTS_ALLOW_NONCOMMERCIAL=true` |
 | Custom voices | anything you train | yours | drop files in `TTS_CUSTOM_VOICE_DIR` |
 
@@ -119,7 +155,10 @@ STT service (CER):
 | Amharic | MMS-TTS | 18.2% |
 
 **Known gap.** No open voice exists yet for Igbo, Zulu, Xhosa, Wolof, or Luo:
-recognition works, speech output does not. Training a Piper voice needs about
+recognition is routed (see the measured tables for what has been checked), speech
+output does not exist. With the default commercial-safe settings there is also no
+Swahili or Kikuyu voice: Swahili's Piper voice and every MMS-TTS voice need
+`TTS_ALLOW_NONCOMMERCIAL=true`. Training a Piper voice needs about
 an hour of clean, consented, single-speaker recordings; add it as a custom voice
 (`<id>.onnx`, `<id>.onnx.json`, and `<id>.semaje.json` naming the language)
 and semaje uses it automatically.
