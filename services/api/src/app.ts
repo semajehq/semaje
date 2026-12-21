@@ -209,6 +209,11 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
           sttLanguages(),
           ttsVoices().catch(() => ({ voices: [] as Array<Record<string, any>>, allowNoncommercial: false })),
         ])
+        // The TTS catalog lists every voice it knows, installed or not. Only voices that can speak now
+        // count as coverage: installed (older TTS builds without the field listed installed voices only)
+        // and allowed by the operator's license setting. The rest are reported as `catalog`.
+        const servable = (v: Record<string, any>) =>
+          v.installed !== false && !(v.noncommercial && !tts.allowNoncommercial)
         const voicesByLanguage = new Map<string, Array<Record<string, any>>>()
         for (const voice of tts.voices) {
           const list = voicesByLanguage.get(voice.language) || []
@@ -216,11 +221,12 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
           voicesByLanguage.set(voice.language, list)
         }
         const languages = stt.languages.map((lang: Record<string, any>) => {
-          const voices = voicesByLanguage.get(lang.code) || []
+          const all = voicesByLanguage.get(lang.code) || []
+          const ready = all.filter(servable)
           return {
             code: lang.code, name: lang.name, iso1: lang.iso1, whisper: lang.whisper, aliases: lang.aliases,
             engines: lang.engines, whisperStrong: lang.whisperStrong, translate: lang.translate,
-            tts: { voices: voices.length, engines: [...new Set(voices.map(v => v.engine))] },
+            tts: { voices: ready.length, engines: [...new Set(ready.map(v => v.engine))], catalog: all.length },
           }
         })
         languagesCache = {

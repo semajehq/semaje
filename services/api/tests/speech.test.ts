@@ -80,9 +80,12 @@ const fakeTts = createServer(async (req, res) => {
   if (req.url?.startsWith('/voices')) {
     res.setHeader('Content-Type', 'application/json')
     return res.end(JSON.stringify({ allowNoncommercial: false, voices: [
-      { id: 'sw_CD-lanfrica-medium', engine: 'piper', language: 'swh_Latn' },
-      { id: 'en_US-lessac-high', engine: 'piper', language: 'eng_Latn' },
-      { id: 'en_GB-alba-medium', engine: 'piper', language: 'eng_Latn' },
+      // Mirrors the real TTS: installed Swahili voice with a non-commercial dataset, one installed and one
+      // catalog-only English voice, and a voice from an older TTS without the `installed` field.
+      { id: 'sw_CD-lanfrica-medium', engine: 'piper', language: 'swh_Latn', installed: true, noncommercial: true },
+      { id: 'en_US-lessac-high', engine: 'piper', language: 'eng_Latn', installed: true, noncommercial: false },
+      { id: 'en_GB-alba-medium', engine: 'piper', language: 'eng_Latn', installed: false, noncommercial: false },
+      { id: 'legacy-voice', engine: 'piper', language: 'kik_Latn' },
     ] }))
   }
   if (req.url === '/synthesize') {
@@ -136,16 +139,20 @@ test('/api/tasks serves the task catalog without prompt text', async () => {
   assert.ok(!JSON.stringify(body).includes('You are a world-class'), 'prompts never leave the server')
 })
 
-test('/api/languages requires auth and enriches STT languages with TTS coverage', async () => {
+test('/api/languages requires auth and counts only voices that can speak now', async () => {
   assert.equal((await fetch(`${base}/api/languages`)).status, 401)
   const res = await fetch(`${base}/api/languages`, { headers: auth })
   assert.equal(res.status, 200)
   const body = await res.json() as any
   assert.equal(body.total, 3)
-  assert.equal(body.withTts, 2)
   const byCode = Object.fromEntries(body.languages.map((l: any) => [l.code, l]))
-  assert.deepEqual(byCode.eng_Latn.tts, { voices: 2, engines: ['piper'] })
-  assert.deepEqual(byCode.kik_Latn.tts, { voices: 0, engines: [] })
+  // Catalog-only voice (installed: false) is not coverage.
+  assert.deepEqual(byCode.eng_Latn.tts, { voices: 1, engines: ['piper'], catalog: 2 })
+  // Installed but non-commercial while the operator disallows it: not coverage.
+  assert.deepEqual(byCode.swh_Latn.tts, { voices: 0, engines: [], catalog: 1 })
+  // Older TTS without the field: its list was installed voices, so it still counts.
+  assert.deepEqual(byCode.kik_Latn.tts, { voices: 1, engines: ['piper'], catalog: 1 })
+  assert.equal(body.withTts, 2, 'English and the legacy voice; not Swahili')
   assert.deepEqual(byCode.kik_Latn.engines, ['omnilingual'])
 })
 
