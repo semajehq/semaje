@@ -8,6 +8,7 @@ import type pg from 'pg'
 import { getPool } from '@semaje/db'
 import type { Principal, JobInput } from '@semaje/schemas'
 import { assertTransition, buildWebhookPayload, nextWebhookDelayMs, signWebhookBody } from './state.ts'
+import { lockBlobForReference } from '../../storage/src/blobs.ts'
 import { logError, logWarn } from '../../observability/src/logger.ts'
 
 export { canTransition, assertTransition, buildWebhookPayload } from './state.ts'
@@ -18,10 +19,12 @@ let boss: PgBoss | null = null
 
 export async function getBoss(): Promise<PgBoss> {
   if (!boss) {
-    boss = new PgBoss(process.env.DATABASE_URL || 'postgres://semaje:semaje@localhost:5432/semaje')
-    boss.on('error', e => logError('queue.error', { error: e.message }))
-    await boss.start()
-    await boss.createQueue(QUEUE_TRANSCRIBE)
+    const next = new PgBoss(process.env.DATABASE_URL || 'postgres://semaje:semaje@localhost:5432/semaje')
+    next.on('error', e => logError('queue.error', { error: e.message }))
+    // Only keep the instance once it started: a failed start must not poison later calls.
+    await next.start()
+    await next.createQueue(QUEUE_TRANSCRIBE)
+    boss = next
   }
   return boss
 }
@@ -65,18 +68,45 @@ export async function enqueueTranscribeJob(
     ;(error as Error & { status?: number }).status = 429
     throw error
   }
-  const res = await pool.query(
-    `INSERT INTO jobs (org_id, owner_id, type, status, input, webhook_url, ingest_key, capture_meta)
-     VALUES ($1, $2, 'transcribe', 'queued', $3, $4, $5, $6) RETURNING *`,
-    [
-      principal.orgId, principal.userId, JSON.stringify(input), webhookUrl,
-      options.idempotencyKey ?? null, JSON.stringify(options.captureMeta ?? {}),
-    ],
-  )
-  const job = res.rows[0]
-  const b = await getBoss()
-  await b.send(QUEUE_TRANSCRIBE, { jobId: job.id })
+  // Insert while holding a share lock on the audio blob, so a concurrent cleanup
+  // (storage/src/blobs.ts deleteBlobIfUnreferenced) cannot delete it between our check and commit.
+  const client = await pool.connect()
+  let job
+  try {
+    await client.query('BEGIN')
+    if (input.audioBlobId) await lockBlobForReference(client, principal.orgId, input.audioBlobId)
+    const res = await client.query(
+      `INSERT INTO jobs (org_id, owner_id, type, status, input, webhook_url, ingest_key, capture_meta)
+       VALUES ($1, $2, 'transcribe', 'queued', $3, $4, $5, $6) RETURNING *`,
+      [
+        principal.orgId, principal.userId, JSON.stringify(input), webhookUrl,
+        options.idempotencyKey ?? null, JSON.stringify(options.captureMeta ?? {}),
+      ],
+    )
+    await client.query('COMMIT')
+    job = res.rows[0]
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+  await sendOrLeaveForSweep(job.id)
   return job
+}
+
+/**
+ * Queue a committed job. If the queue is unavailable, the row stays 'queued' and the worker's
+ * recovery sweep (recovery.ts) sends it later, so the caller still gets the job it created
+ * instead of an error for a job that exists.
+ */
+async function sendOrLeaveForSweep(jobId: string): Promise<void> {
+  try {
+    const b = await getBoss()
+    await b.send(QUEUE_TRANSCRIBE, { jobId })
+  } catch (error: any) {
+    logWarn('job.enqueue_deferred', { jobId, error: error.message })
+  }
 }
 
 export async function getJob(principal: Principal, id: string, pool: pg.Pool = getPool()) {
@@ -112,15 +142,20 @@ export async function retryJob(
   )
   const job = result.rows[0]
   if (!job) return null
-  const b = await getBoss()
-  await b.send(QUEUE_TRANSCRIBE, { jobId: job.id })
+  await sendOrLeaveForSweep(job.id)
   return job
 }
 
+/**
+ * Move a job between states with a conditional UPDATE (no row changes unless it is still `from`).
+ * `attempt` fences a worker to the attempt it claimed: after a recovery sweep failed the job and
+ * someone retried it, the old worker's late update matches no row.
+ */
 export async function markJob(
   id: string, from: string, to: string,
   patch: { transcript_id?: string; error?: string; progress?: number } = {},
-  pool: pg.Pool = getPool(),
+  pool: pg.Pool | pg.PoolClient = getPool(),
+  attempt?: number,
 ) {
   assertTransition(from as never, to as never)
   const res = await pool.query(
@@ -129,10 +164,11 @@ export async function markJob(
        error = $4,
        progress = COALESCE($5, progress),
        started_at = CASE WHEN $2 = 'running' THEN now() ELSE started_at END,
+       heartbeat_at = CASE WHEN $2 = 'running' THEN now() ELSE heartbeat_at END,
        finished_at = CASE WHEN $2 IN ('succeeded','failed','canceled') THEN now() ELSE finished_at END,
        attempts = attempts + CASE WHEN $2 = 'running' THEN 1 ELSE 0 END
-     WHERE id = $1 AND status = $6 RETURNING *`,
-    [id, to, patch.transcript_id ?? null, patch.error ?? null, patch.progress ?? null, from],
+     WHERE id = $1 AND status = $6 AND ($7::int IS NULL OR attempts = $7::int) RETURNING *`,
+    [id, to, patch.transcript_id ?? null, patch.error ?? null, patch.progress ?? null, from, attempt ?? null],
   )
   return res.rows[0] ?? null
 }

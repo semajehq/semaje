@@ -14,6 +14,7 @@ import { indexTranscriptEmbedding } from '../../search/src/index.ts'
 import { emitIntegrationEvent } from '../../integrations/src/index.ts'
 import { logError, logInfo, logWarn } from '../../observability/src/logger.ts'
 import { createTranscript } from '../../transcripts/src/index.ts'
+import { recoveryOptions, sweepJobs } from './recovery.ts'
 import {
   applyGlossary, cleanupPunctuation, speakerLabels, summarizeQuality,
 } from '../../transcripts/src/quality.ts'
@@ -29,6 +30,10 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
 
   const running = await markJob(jobId, 'queued', 'running', {}, pool)
   if (!running) return
+  // This worker owns exactly this attempt. Every later write is fenced on it, so if a recovery
+  // sweep declares us dead and someone retries, nothing we do afterwards lands on the new attempt.
+  const attempt = Number(running.attempts)
+  const heartbeat = startHeartbeat(jobId, attempt, pool)
   const queueLatencySec = Math.max(0, (Date.now() - new Date(job.created_at).getTime()) / 1000)
   logInfo('job.started', { jobId, orgId: job.org_id, queueLatencySec: Number(queueLatencySec.toFixed(3)), attempt: Number(job.attempts || 0) + 1 })
 
@@ -116,24 +121,33 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
       [jobId, JSON.stringify(processingMeta)],
     )
 
-    // 4. Persist transcript
-    const transcript = await createTranscript(principal, {
-      title: input.title,
-      source: input.source,
-      task: input.task,
-      language: stt.languageCode || stt.language,
-      durationSec: stt.duration,
-      text,
-      segments: stt.segments,
-      result,
-      audioBlobId: input.audioBlobId,
-      speakerLabels: speakerLabels(stt.segments),
-      qualityMeta,
-    }, pool)
-    await pool.query(
-      `UPDATE transcripts SET processing_meta = $2::jsonb WHERE id = $1`,
-      [transcript.id, JSON.stringify(processingMeta)],
-    )
+    // 4. Persist the transcript and finish the job in one transaction, fenced on our attempt.
+    const finished = await finishJob(jobId, attempt, pool, async client => {
+      const created = await createTranscript(principal, {
+        title: input.title,
+        source: input.source,
+        task: input.task,
+        language: stt.languageCode || stt.language,
+        durationSec: stt.duration,
+        text,
+        segments: stt.segments,
+        result,
+        audioBlobId: input.audioBlobId,
+        speakerLabels: speakerLabels(stt.segments),
+        qualityMeta,
+      }, client as unknown as pg.Pool)
+      await client.query(
+        `UPDATE transcripts SET processing_meta = $2::jsonb WHERE id = $1`,
+        [created.id, JSON.stringify(processingMeta)],
+      )
+      return created
+    })
+    heartbeat.stop()
+    if (!finished) {
+      logWarn('job.result_discarded', { jobId, attempt, reason: 'job no longer owned by this attempt' })
+      return
+    }
+    const { job: done, transcript } = finished
     if (process.env.EMBEDDING_ENABLED === 'true') {
       try {
         const config = await getWorkspaceLlmConfig(job.org_id, pool)
@@ -150,9 +164,7 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
       }
     }
 
-    const done = await markJob(jobId, 'running', 'succeeded',
-      { transcript_id: transcript.id, progress: 100 }, pool)
-    if (done) {
+    {
       await notifyMeetingBotJobFinished(done)
       logInfo('job.succeeded', { jobId, orgId: job.org_id, transcriptId: transcript.id, model: stt.model, runtimeSec: processingMeta.runtimeSec, realtimeFactor: processingMeta.realtimeFactor })
       await notifyWebhook(done)
@@ -165,8 +177,9 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
       }
     }
   } catch (e: any) {
+    heartbeat.stop()
     logError('job.failed', { jobId, orgId: job.org_id, error: e.message })
-    const failed = await markJob(jobId, 'running', 'failed', { error: e.message }, pool)
+    const failed = await markJob(jobId, 'running', 'failed', { error: e.message }, pool, attempt)
     if (failed) {
       await notifyMeetingBotJobFinished(failed)
       await notifyWebhook(failed)
@@ -178,6 +191,50 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
         logWarn('integration.skipped', { jobId, event: 'job.failed', error: error.message })
       }
     }
+  }
+}
+
+const HEARTBEAT_MS = Math.max(1000, Number(process.env.JOB_HEARTBEAT_MS || 15_000))
+
+/** Touch heartbeat_at while this attempt still owns the job. Errors are logged, not thrown. */
+export function startHeartbeat(jobId: string, attempt: number, pool: pg.Pool, everyMs = HEARTBEAT_MS) {
+  const timer = setInterval(() => {
+    pool.query(
+      `UPDATE jobs SET heartbeat_at = now() WHERE id = $1 AND status = 'running' AND attempts = $2`,
+      [jobId, attempt],
+    ).catch((error: Error) => logWarn('job.heartbeat_failed', { jobId, error: error.message }))
+  }, everyMs)
+  timer.unref?.()
+  return { stop: () => clearInterval(timer) }
+}
+
+/**
+ * Write the result and mark the job succeeded atomically. Locks the job row; if it is no longer
+ * 'running' at our attempt (a sweep failed it, it was canceled or retried), rolls back so no
+ * transcript is created, and returns null.
+ */
+export async function finishJob<T extends { id: string }>(
+  jobId: string, attempt: number, pool: pg.Pool,
+  write: (client: pg.PoolClient) => Promise<T>,
+): Promise<{ job: any; transcript: T } | null> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const owned = await client.query(
+      `SELECT 1 FROM jobs WHERE id = $1 AND status = 'running' AND attempts = $2 FOR UPDATE`,
+      [jobId, attempt],
+    )
+    if (!owned.rowCount) { await client.query('ROLLBACK'); return null }
+    const transcript = await write(client)
+    const job = await markJob(jobId, 'running', 'succeeded', { transcript_id: transcript.id, progress: 100 }, client, attempt)
+    if (!job) { await client.query('ROLLBACK'); return null }
+    await client.query('COMMIT')
+    return { job, transcript }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
   }
 }
 
@@ -193,5 +250,20 @@ export async function startWorker(): Promise<void> {
     })
   }
   await startMeetingBotWorker(boss)
+  await startRecoveryLoop(boss)
   logInfo('worker.ready', { queue: QUEUE_TRANSCRIBE, concurrency })
+}
+
+/** Recovery sweep at start-up and then every JOB_SWEEP_INTERVAL_SEC (default 60 s). See recovery.ts. */
+async function startRecoveryLoop(boss: { send: (queue: string, data: object) => Promise<unknown> }) {
+  const options = recoveryOptions()
+  const deps = {
+    pool: getPool(), queue: QUEUE_TRANSCRIBE,
+    send: (queue: string, data: { jobId: string }) => boss.send(queue, data),
+    onFailed: async (row: any) => { await notifyMeetingBotJobFinished(row); await notifyWebhook(row) },
+  }
+  const run = () => sweepJobs(deps, options).catch((error: Error) => logWarn('job.recovery_sweep_failed', { error: error.message }))
+  await run()
+  const every = Math.max(10, Number(process.env.JOB_SWEEP_INTERVAL_SEC || 60)) * 1000
+  setInterval(run, every).unref?.()
 }

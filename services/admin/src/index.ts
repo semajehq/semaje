@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs'
 import type pg from 'pg'
 import { getPool } from '@semaje/db'
 import type { Principal, Role } from '@semaje/schemas'
+import { deleteBlobIfUnreferenced } from '../../storage/src/blobs.ts'
 import { getStorage } from '../../storage/src/index.ts'
 import { inviteToken, verifyInviteToken } from '../../auth/src/oidc.ts'
 
@@ -135,14 +136,11 @@ export async function runRetention(
   for (const row of expired) {
     await pool.query(`DELETE FROM transcripts WHERE org_id = $1 AND id = $2`, [principal.orgId, row.id])
     if (policy.delete_audio && row.audio_blob_id) {
-      const stillUsed = Number((await pool.query(
-        `SELECT count(*)::int AS count FROM transcripts WHERE audio_blob_id = $1`, [row.audio_blob_id],
-      )).rows[0]?.count || 0)
-      if (!stillUsed) {
-        if (row.storage_key) await storage.delete(row.storage_key).catch(() => {})
-        await pool.query(`DELETE FROM audio_blobs WHERE org_id = $1 AND id = $2`, [principal.orgId, row.audio_blob_id])
-        audioBlobs += 1
-      }
+      // Row-locked: also counts jobs and meeting-bot runs that use the audio, and never removes the
+      // file before the row is gone (storage/src/blobs.ts).
+      try {
+        if (await deleteBlobIfUnreferenced(pool, storage, principal.orgId, row.audio_blob_id) === 'deleted') audioBlobs += 1
+      } catch { /* kept; a later run retries */ }
     }
   }
   await pool.query(

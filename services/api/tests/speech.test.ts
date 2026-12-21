@@ -8,6 +8,12 @@ import { createServer, type Server, type IncomingMessage } from 'node:http'
 import { _setPool } from '@semaje/db'
 import { signAccessToken, _resetSeed } from '../../auth/src/index.ts'
 import { createApp } from '../src/app.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
+
+// Multipart temp files go to the OS temp dir, never the repo's uploads/ (read when createApp() runs).
+process.env.UPLOAD_TMP_DIR ||= mkdtempSync(joinPath(tmpdir(), 'semaje-api-test-'))
 import { sttTranscribe, SttError } from '../../speech/stt-client.ts'
 
 const ORG = '22222222-2222-4222-8222-222222222222'

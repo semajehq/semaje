@@ -27,7 +27,9 @@ before(async () => {
   if (!URL) return
   pool = new pg.Pool({ connectionString: URL, max: 10 })
   const dir = join(import.meta.dirname, '..', '..', '..', 'migrations')
-  for (const f of readdirSync(dir).filter(f => f.endsWith('.sql')).sort()) await pool.query(readFileSync(join(dir, f), 'utf8'))
+  // Several pg test files share one database in `npm run test:pg`: migrate only an empty one.
+  const migrated = (await pool.query(`SELECT to_regclass('public.orgs') AS t`)).rows[0].t
+  if (!migrated) for (const f of readdirSync(dir).filter(f => f.endsWith('.sql')).sort()) await pool.query(readFileSync(join(dir, f), 'utf8'))
   boss = new PgBoss({ connectionString: URL })
   await boss.start()
   for (const qn of [QUEUE_TRANSCRIBE, QUEUE_DISPATCH]) await boss.createQueue(qn)

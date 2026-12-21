@@ -56,6 +56,8 @@ import {
   runRetention, saveRetentionPolicy,
 } from '../../admin/src/index.ts'
 import { getOperationsSnapshot, renderPrometheus } from '../../observability/src/index.ts'
+import { logWarn } from '../../observability/src/logger.ts'
+import { deleteBlobIfUnreferenced, isDefiniteNoCommit, isStorageKeyConflict } from '../../storage/src/blobs.ts'
 import { requireAuth, requireScope, rateLimit, validate, errorHandler } from './middleware.ts'
 
 function isLocalRequest(ip = '') {
@@ -137,12 +139,33 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     const key = audioKey(principal.orgId, blobId, ext)
     const storage = await getStorage()
     await storage.put(key, await readFile(file.path), file.mimetype)
-    const row = await getPool().query(
-      `INSERT INTO audio_blobs (id, org_id, owner_id, storage_key, mime_type, size_bytes)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, storage_key, mime_type, size_bytes`,
-      [blobId, principal.orgId, principal.userId, key, file.mimetype, file.size],
-    )
-    return row.rows[0]
+    try {
+      const row = await getPool().query(
+        `INSERT INTO audio_blobs (id, org_id, owner_id, storage_key, mime_type, size_bytes)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, storage_key, mime_type, size_bytes`,
+        [blobId, principal.orgId, principal.userId, key, file.mimetype, file.size],
+      )
+      return row.rows[0]
+    } catch (error) {
+      // No row means retention can never find this file: remove it, but only when the INSERT certainly
+      // did not commit (a lost connection may have created the row) and the key is not someone else's.
+      if (isDefiniteNoCommit(error) && !isStorageKeyConflict(error)) await storage.delete(key).catch(() => {})
+      else logWarn('upload.retained_ambiguous', { storageKey: key, error: (error as Error)?.message })
+      throw error
+    }
+  }
+
+  /**
+   * Remove an upload this request stored, only if nothing references it (row-locked check, see
+   * storage/src/blobs.ts). Failures keep the blob: an extra file is recoverable, a missing one is not.
+   */
+  const discardUpload = async (principal: Principal, blob: { id: string }) => {
+    try {
+      const outcome = await deleteBlobIfUnreferenced(getPool(), await getStorage(), principal.orgId, blob.id)
+      if (outcome !== 'deleted') logWarn('upload.kept', { blobId: blob.id, reason: outcome })
+    } catch (error: any) {
+      logWarn('upload.discard_failed', { blobId: blob.id, error: error.message })
+    }
   }
 
   const parseJsonField = (value: unknown, fallback: unknown) => {
@@ -570,18 +593,40 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       }
       const blob = await persistUpload(req.file, req.principal!)
       const { webhookUrl, idempotencyKey: key, captureMeta, ...input } = parsed.data
-      const job = await enqueueTranscribeJob(
-        req.principal!, { ...input, audioBlobId: blob.id }, webhookUrl ?? null,
-        {
-          idempotencyKey: key,
-          captureMeta: {
-            filename: req.file.originalname,
-            mimeType: req.file.mimetype,
-            sizeBytes: req.file.size,
-            ...captureMeta,
+      let job
+      try {
+        job = await enqueueTranscribeJob(
+          req.principal!, { ...input, audioBlobId: blob.id }, webhookUrl ?? null,
+          {
+            idempotencyKey: key,
+            captureMeta: {
+              filename: req.file.originalname,
+              mimeType: req.file.mimetype,
+              sizeBytes: req.file.size,
+              ...captureMeta,
+            },
           },
-        },
-      )
+        )
+      } catch (error: any) {
+        // Only a definite refusal proves no job references this upload. Connection loss or an unknown
+        // error may have happened after the job committed, so keep the blob for later reconciliation.
+        if (isDefiniteNoCommit(error)) await discardUpload(req.principal!, blob)
+        else logWarn('upload.retained_ambiguous', { blobId: blob.id, error: error?.message })
+        // Two requests with the same idempotency key raced past the lookup above: return the winner.
+        if (error?.code === '23505' && key) {
+          const existing = await getPool().query(
+            `SELECT * FROM jobs WHERE org_id = $1 AND ingest_key = $2`, [req.principal!.orgId, key],
+          )
+          if (existing.rows[0]) return res.status(200).json({ job: existing.rows[0], duplicate: true })
+        }
+        throw error
+      }
+      // Same idempotency key as an earlier request: that job already has its audio, so this
+      // upload is unreferenced. Drop it instead of leaving a second copy behind.
+      if (job.input?.audioBlobId && job.input.audioBlobId !== blob.id) {
+        await discardUpload(req.principal!, blob)
+        return res.status(200).json({ job, duplicate: true })
+      }
       res.status(202).json({ job, audioBlob: blob, duplicate: false })
     } catch (e) { next(e) }
     finally { if (tmpPath) unlink(tmpPath).catch(() => {}) }

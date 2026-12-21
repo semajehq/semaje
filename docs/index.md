@@ -50,4 +50,5 @@ open http://localhost:8080
 - Repositories: [platform](https://github.com/semajehq/semaje) · [stt](https://github.com/semajehq/semaje-stt) · [tts](https://github.com/semajehq/semaje-tts) · [web](https://github.com/semajehq/semaje-web) · [extension](https://github.com/semajehq/semaje-extension) · [languages](https://github.com/semajehq/semaje-languages)
 - [Quality evaluations](evaluations.md)
 - [Low-cost operations](low-cost-operations.md)
+- [Job durability and recovery](job-durability.md)
 - [Backup and restore](backup-restore.md)
