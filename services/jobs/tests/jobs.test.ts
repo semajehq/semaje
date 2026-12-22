@@ -78,3 +78,12 @@ test('public job creation cannot use the meeting-bot key namespace or forge a ru
   assert.ok(insert, 'insert ran')
   assert.doesNotMatch(String(insert![5]), /meetingBotRunId/)
 })
+
+test('worker polling interval: 1 s default, configurable, never below the pg-boss minimum of 0.5 s', async () => {
+  const { jobPollIntervalSec } = await import('../src/worker.ts')
+  assert.equal(jobPollIntervalSec({}), 1)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '0.5' }), 0.5)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '5' }), 5)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '0.1' }), 1)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: 'x' }), 1)
+})

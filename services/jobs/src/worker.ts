@@ -238,11 +238,22 @@ export async function finishJob<T extends { id: string }>(
   }
 }
 
+/**
+ * How often an idle worker slot asks the queue for work. pg-boss defaults to 2 s, which the load test
+ * measured as the bottleneck for short recordings (about 28 jobs/min whatever the concurrency, against
+ * a 300 ms speech stub). One poll is one indexed query; 0.5 s is pg-boss's minimum.
+ */
+export function jobPollIntervalSec(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.JOB_POLL_INTERVAL_SEC)
+  return Number.isFinite(n) && n >= 0.5 ? n : 1
+}
+
 export async function startWorker(): Promise<void> {
   const boss = await getBoss()
   const concurrency = Math.max(1, Number(process.env.WORKER_CONCURRENCY || 1))
+  const pollingIntervalSeconds = jobPollIntervalSec()
   for (let slot = 0; slot < concurrency; slot += 1) {
-    await boss.work(QUEUE_TRANSCRIBE, { batchSize: 1 }, async (jobs) => {
+    await boss.work(QUEUE_TRANSCRIBE, { batchSize: 1, pollingIntervalSeconds }, async (jobs) => {
       for (const j of jobs) {
         const { jobId } = j.data as { jobId: string }
         await processJob(jobId)
@@ -251,7 +262,7 @@ export async function startWorker(): Promise<void> {
   }
   await startMeetingBotWorker(boss)
   await startRecoveryLoop(boss)
-  logInfo('worker.ready', { queue: QUEUE_TRANSCRIBE, concurrency })
+  logInfo('worker.ready', { queue: QUEUE_TRANSCRIBE, concurrency, pollingIntervalSeconds })
 }
 
 /** Recovery sweep at start-up and then every JOB_SWEEP_INTERVAL_SEC (default 60 s). See recovery.ts. */
