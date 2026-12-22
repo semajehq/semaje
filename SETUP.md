@@ -1,7 +1,7 @@
 # semaje — Setup Guide
 
-Open-source speech platform: **Whisper + Omnilingual ASR** do speech-to-text in
-1,600+ languages, **Piper / MMS-TTS** do text-to-speech, a **local open LLM**
+Open-source speech platform: **Whisper + Omnilingual ASR** do speech-to-text
+(1,674 languages routed; accuracy measured for a few, see docs/languages.md), **Piper / MMS-TTS** do text-to-speech, a **local open LLM**
 (Ollama or llama.cpp) handles the 15 language tasks over the transcript, and
 everything lands in a **persistent, searchable library** with sharing, exports,
 async jobs for long recordings, and a realtime WebSocket for dictation. The

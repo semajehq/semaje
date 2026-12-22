@@ -1,7 +1,8 @@
 # semaje
 
-**Open-source speech-to-text and text-to-speech for 1,600+ languages, on your
-own infrastructure.**
+**Open-source speech-to-text and text-to-speech on your own infrastructure.**
+1,674 languages are routed to an installed engine; accuracy is measured for a
+handful so far ([Languages](languages.md)).
 
 semaje turns any recording (meetings, interviews, phone voice notes, lectures,
 broadcast video) into searchable, shareable transcripts, and brings dictation,
@@ -11,7 +12,7 @@ including fully air-gapped.
 
 ## Highlights
 
-- **Every language that matters to you.** Whisper for the 30 or so languages
+- **Wide language reach, honestly labelled.** Whisper for the 30 or so languages
   it handles best; Meta's Omnilingual ASR for 1,672 languages, including
   Swahili, Kikuyu, Luo, Yoruba, Amharic, Hausa, Luganda, Somali, Zulu, and
   hundreds more. Routing is automatic and measured: [Languages](languages.md).
@@ -23,7 +24,7 @@ including fully air-gapped.
   for anything else.
 - **Everywhere you type.** The browser extension for Chrome, Edge, Brave, Opera,
   Vivaldi, Arc, Firefox, and Safari: [semaje-extension](https://github.com/semajehq/semaje-extension).
-- **Built for organizations.** SSO, scoped API keys, tenancy, audit trails,
+- **Built for organizations.** Single sign-on ([OpenID Connect](sso.md)), scoped API keys, tenancy, audit trails,
   retention, Prometheus metrics, request tracing, readiness probes, and
   back-pressure under load.
 

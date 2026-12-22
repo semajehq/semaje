@@ -1,9 +1,11 @@
 # semaje
 
-**Open-source speech platform for every language.** Speech-to-text and
-text-to-speech in **1,600+ languages**, including hundreds of low-resource
-African, Asian, and Indigenous languages, running entirely on your own
-infrastructure. Any audio or video in; searchable, shareable transcripts out.
+**Open-source speech platform, on your own infrastructure.** Speech-to-text
+routes 1,674 of the 1,693 languages in its registry to an installed engine,
+including hundreds of low-resource African, Asian, and Indigenous languages.
+Routing is not accuracy: accuracy has been measured for a handful so far
+([Languages](docs/languages.md)), so test a language on your own consented audio
+before relying on it. Any audio or video in; searchable, shareable transcripts out.
 Dictate, caption, and read aloud on any web page with the browser extension.
 
 No hosted AI APIs. Every model is open source and runs on your hardware.
