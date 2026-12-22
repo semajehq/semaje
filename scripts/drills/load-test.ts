@@ -5,6 +5,9 @@
 //
 //   npx tsx scripts/drills/load-test.ts [--out report.json] [--stt-url http://127.0.0.1:PORT --stt-token-file F]
 //     [--stt-ms 300] [--levels 1,5,10,25,50] [--requests 200] [--jobs 40] [--workers 1,2] [--wav FILE]
+//     [--language sw] [--expect-text FILE]
+// With --expect-text, every succeeded job's transcript is read back through the API (GET /api/jobs/:id, then
+// GET /api/transcripts/:id) and scored against the reference (CER after lowercasing and stripping punctuation).
 //
 // Bounds: every phase has a fixed request count and a deadline; the run stops at the first phase over budget.
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
@@ -13,6 +16,7 @@ import type { AddressInfo } from 'node:net'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, openSync } from 'node:fs'
 import { tmpdir, cpus, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
+import { cer } from './cer.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const PG_BIN = process.env.PG_BIN || '/opt/homebrew/opt/postgresql@15/bin'
@@ -22,6 +26,8 @@ const LEVELS = arg('levels', '1,5,10,25,50').split(',').map(Number)
 const REQUESTS = Number(arg('requests', '200')), JOBS = Number(arg('jobs', '40'))
 const WORKERS = arg('workers', '1,2').split(',').map(Number)
 const WAV = arg('wav')
+const LANGUAGE = arg('language', 'en')
+const EXPECT = arg('expect-text') ? readFileSync(arg('expect-text'), 'utf8').trim() : ''
 const T = mkdtempSync(join(tmpdir(), 'semaje-load-'))
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a)
@@ -179,7 +185,7 @@ async function main() {
     const enqueueMs: number[] = []
     for (let i = 0; i < JOBS; i++) {
       const up = await request('POST', '/api/uploads', uploadForm())
-      const j = await request('POST', '/api/jobs', { audioBlobId: up.json.audioBlob.id, title: `burst w${w} ${i}`, language: 'en' })
+      const j = await request('POST', '/api/jobs', { audioBlobId: up.json.audioBlob.id, title: `burst w${w} ${i}`, language: LANGUAGE })
       enqueueMs.push(j.ms); if (j.status === 202) ids.push(j.json.job.id)
     }
     const deadline = Date.now() + Math.max(120_000, JOBS * (STT_URL ? 30_000 : STT_MS * 3))
@@ -198,6 +204,20 @@ async function main() {
       enqueueMs: stats(enqueueMs), queueWaitMs: stats(timing.map(t => t[0])), endToEndMs: stats(timing.map(t => t[1])),
       wallSeconds: (Date.now() - t0) / 1000, sttCalls: sttCalls - before,
       jobsPerMinute: Math.round(timing.length / ((Date.now() - t0) / 60000) * 10) / 10,
+    }
+    if (EXPECT) {
+      // Read every finished transcript back through the public API: persistence → retrieval, then score it.
+      const texts: string[] = [], cers: number[] = []
+      for (const id of ids) {
+        const job = await request('GET', `/api/jobs/${id}`)
+        const tid = job.json?.job?.transcript_id ?? job.json?.transcript_id
+        if (!tid) continue
+        const t = await request('GET', `/api/transcripts/${tid}`)
+        const text = String(t.json?.transcript?.text ?? t.json?.text ?? '')
+        texts.push(text); cers.push(cer(EXPECT, text))
+      }
+      Object.assign(r, { retrieved: texts.length, identicalTexts: new Set(texts).size === 1, cer: stats(cers.map(c => Math.round(c * 1000) / 10)), sampleText: texts[0]?.slice(0, 200) })
+      log(`retrieved ${texts.length}/${ids.length} transcripts via API, CER % ${JSON.stringify(stats(cers.map(c => Math.round(c * 1000) / 10)))}`)
     }
     ;(phases.job_burst as unknown[]).push(r)
     log(`job burst w=${w}: ${r.succeeded}/${JOBS} ok, ${r.failed} failed, ${r.unfinished} unfinished, e2e p50=${r.endToEndMs.p50} p95=${r.endToEndMs.p95} ms, ${r.jobsPerMinute} jobs/min`)
