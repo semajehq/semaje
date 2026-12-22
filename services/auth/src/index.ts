@@ -67,7 +67,10 @@ export async function registerUser(
     // is always allowed (it becomes the first owner). The lock makes "first" exact under concurrency.
     await client.query(`SELECT pg_advisory_xact_lock(7312, 1)`)
     if (process.env.ALLOW_PUBLIC_REGISTRATION !== 'true') {
-      const anyone = (await client.query(`SELECT 1 FROM users WHERE password_hash IS NOT NULL LIMIT 1`)).rowCount
+      // Anyone who can sign in counts: password accounts and single-sign-on identities.
+      const anyone = (await client.query(
+        `SELECT 1 FROM users u WHERE u.password_hash IS NOT NULL OR EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id) LIMIT 1`,
+      )).rowCount
       if (anyone) {
         const error = new Error('Registration is closed on this server. Ask a workspace admin for an invite.') as Error & { status?: number }
         error.status = 403

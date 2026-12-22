@@ -9,7 +9,8 @@ test file is named next to each rule.
 | `AUTH_ADAPTER` | Who it is for | Network rule |
 |---|---|---|
 | `single-user` | One person on their own machine. No sign-in; every request is the local owner. | The API refuses to start on a non-loopback address. |
-| `local-db` | Teams. Email and password accounts, stored as bcrypt hashes. | Any address; requires `JWT_SECRET`. |
+| `local-db` | Teams. Email and password accounts, stored as bcrypt hashes. Single sign-on is offered too when `OIDC_*` is set. | Any address; requires `JWT_SECRET`. |
+| `oidc` | Teams on an identity provider. Single sign-on only; password routes return 403. See [Single sign-on](sso.md). | Any address; requires `JWT_SECRET` and complete `OIDC_*` settings, or it refuses to start. |
 
 `single-user` mode has no credentials, so anyone who can reach the port is the owner. The API checks this at start-up
 (`services/api/src/listen.ts`): with `API_LISTEN_HOST` set to `0.0.0.0` or a LAN address, it exits with

@@ -82,6 +82,14 @@ export const LoginRequest = z.object({
   email: z.string().email(),
   password: z.string().min(1),
 })
+// Single sign-on (docs/sso.md). GET /api/auth/oidc/config is public.
+export const OidcConfigResponse = z.object({
+  enabled: z.boolean(),
+  displayName: z.string().optional(),
+  passwordLogin: z.boolean(),
+})
+/** POST /api/auth/oidc/exchange: the single-use code from /login/callback#handoff=…; answers with TokenResponse. */
+export const OidcExchangeRequest = z.object({ handoff: z.string().min(1) })
 export const TokenResponse = z.object({
   accessToken: z.string(),
   refreshToken: z.string().optional(),

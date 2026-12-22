@@ -11,6 +11,7 @@ import { ensureSeed } from '../../auth/src/index.ts'
 import { logInfo, logWarn } from '../../observability/src/logger.ts'
 import { assertSafeListener } from './listen.ts'
 import { assertAuthSecrets } from '../../auth/src/secrets.ts'
+import { oidcSettings } from '../../auth/src/oidc.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 3001)
@@ -29,6 +30,13 @@ attachRealtime(server)
 
 // Fail fast: credentialed auth modes need a real signing secret (secrets.ts).
 const { ephemeral: ephemeralSecret } = assertAuthSecrets()
+{
+  const sso = oidcSettings()
+  if (process.env.AUTH_ADAPTER === 'oidc' && !sso.enabled) {
+    throw new Error(`Refusing to start: AUTH_ADAPTER=oidc but single sign-on is not configured. ${sso.problems.join(' ') || 'Set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_REDIRECT_URI.'} See docs/sso.md.`)
+  }
+  if (sso.problems.length) logWarn('auth.sso_misconfigured', { problems: sso.problems.join(' ') })
+}
 if (ephemeralSecret) logWarn('auth.ephemeral_secret', { detail: 'JWT_SECRET not set: tokens are signed with a random per-start secret and stop working on restart.' })
 const HOST = process.env.API_LISTEN_HOST || '127.0.0.1'
 // Throws before anything listens if the address would expose a login-free API (listen.ts).

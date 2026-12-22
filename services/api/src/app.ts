@@ -61,6 +61,7 @@ import { logWarn } from '../../observability/src/logger.ts'
 import { deleteBlobIfUnreferenced, isDefiniteNoCommit, isStorageKeyConflict } from '../../storage/src/blobs.ts'
 import { requireAuth, requireScope, rateLimit, authRateLimit, validate, errorHandler } from './middleware.ts'
 import { webhookSecret, WEBHOOK_SECRET_MISSING } from '../../auth/src/secrets.ts'
+import { createHandoff, finishLogin, oidcSettings, OidcError, OIDC_BINDING_COOKIE, readCookie, redeemHandoff, startLogin } from '../../auth/src/oidc.ts'
 
 function isLocalRequest(ip = '') {
   const value = ip.replace(/^::ffff:/, '')
@@ -307,7 +308,68 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   })
 
   // ── Auth ───────────────────────────────────────────────────
+  // ── Single sign-on (OpenID Connect; docs/sso.md) ───────────
+  // Password routes are off when the server signs in only through the identity provider.
+  const passwordLoginDisabled = (res: express.Response) => {
+    if (process.env.AUTH_ADAPTER !== 'oidc') return false
+    res.status(403).json({ error: `This server signs in through ${oidcSettings().displayName}. Use the single sign-on button.`, code: 'sso_only' })
+    return true
+  }
+
+  app.get('/api/auth/oidc/config', (_req, res) => {
+    const s = oidcSettings()
+    const mode = process.env.AUTH_ADAPTER || 'single-user'
+    res.json({ enabled: mode !== 'single-user' && s.enabled, displayName: s.displayName, passwordLogin: mode === 'local-db' })
+  })
+
+  app.get('/api/auth/oidc/start', authRateLimit(), async (req, res, next) => {
+    try {
+      const s = oidcSettings()
+      if ((process.env.AUTH_ADAPTER || 'single-user') === 'single-user' || !s.enabled) return res.status(404).json({ error: 'Single sign-on is not set up on this server.' })
+      const { authorizationUrl, browserBinding } = await startLogin(getPool(), s, req.query.return)
+      const secure = s.redirectUri.startsWith('https:')
+      res.setHeader('Set-Cookie', `${OIDC_BINDING_COOKIE}=${browserBinding}; HttpOnly; SameSite=Lax; Path=/api/auth/oidc; Max-Age=600${secure ? '; Secure' : ''}`)
+      res.setHeader('Cache-Control', 'no-store')
+      res.redirect(302, authorizationUrl)
+    } catch (e) { next(e) }
+  })
+
+  app.get('/api/auth/oidc/callback', authRateLimit(), async (req, res) => {
+    const s = oidcSettings()
+    const back = (fragment: Record<string, string>) => {
+      res.setHeader('Set-Cookie', `${OIDC_BINDING_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/auth/oidc; Max-Age=0`)
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.redirect(302, `${s.webAppUrl}/login/callback#${new URLSearchParams(fragment)}`)
+    }
+    if ((process.env.AUTH_ADAPTER || 'single-user') === 'single-user' || !s.enabled) return res.status(404).json({ error: 'Single sign-on is not set up on this server.' })
+    try {
+      const outcome = await finishLogin(getPool(), s, {
+        code: req.query.code, state: req.query.state, error: req.query.error, browserBinding: readCookie(req.headers.cookie, OIDC_BINDING_COOKIE),
+      })
+      await auditEvent(outcome.principal, outcome.created ? 'user.sso_created' : 'user.sso_login', { type: 'user', id: outcome.principal.userId, metadata: { issuer: s.issuer } }, auditContext(req))
+      back({ handoff: await createHandoff(getPool(), outcome.principal), return: outcome.returnTo })
+    } catch (e: any) {
+      logWarn('auth.sso_failed', { error: e.message, code: e.code, requestId: req.requestId })
+      back({ error: e instanceof OidcError ? e.message : 'Single sign-on failed. Try again, or ask your administrator.' })
+    }
+  })
+
+  app.post('/api/auth/oidc/exchange', authRateLimit(), async (req, res, next) => {
+    try {
+      const principal = await redeemHandoff(getPool(), req.body?.handoff)
+      if (!principal) return res.status(401).json({ error: 'This sign-in has expired. Start again.' })
+      const user = (await getPool().query(`SELECT email, display_name FROM users WHERE id = $1`, [principal.userId])).rows[0]
+      res.setHeader('Cache-Control', 'no-store')
+      res.json({
+        accessToken: signAccessToken(principal), refreshToken: signRefreshToken(principal),
+        user: { id: principal.userId, email: user?.email ?? null, displayName: user?.display_name ?? null },
+      })
+    } catch (e) { next(e) }
+  })
+
   app.post('/api/auth/register', authRateLimit(), validate(RegisterRequest), async (req, res, next) => {
+    if (passwordLoginDisabled(res)) return
     try {
       const p = await registerUser(req.body.email, req.body.password, req.body.displayName)
       res.status(201).json({
@@ -322,6 +384,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   })
 
   app.post('/api/auth/token', authRateLimit(), validate(LoginRequest), async (req, res, next) => {
+    if (passwordLoginDisabled(res)) return
     try {
       const p = await loginUser(req.body.email, req.body.password)
       res.json({

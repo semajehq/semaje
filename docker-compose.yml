@@ -7,6 +7,17 @@ x-app-env: &app-env
   TTS_URL: http://tts:8012
   TTS_API_TOKEN: ${TTS_API_TOKEN:-}
   AUTH_ADAPTER: ${AUTH_ADAPTER:-single-user}
+  # Single sign-on (docs/sso.md). Blank = off. The web image must be built with VITE_AUTH_MODE=local-db or oidc.
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+  OIDC_WEB_APP_URL: ${OIDC_WEB_APP_URL:-}
+  OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}
+  OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
+  OIDC_AUTO_JOIN_ROLE: ${OIDC_AUTO_JOIN_ROLE:-}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  OIDC_LINK_EXISTING_EMAIL: ${OIDC_LINK_EXISTING_EMAIL:-false}
   # The API checks these against AUTH_ADAPTER: single-user (no login) refuses to start if a port is
   # published beyond loopback (services/api/src/listen.ts). Keep in step with the ports below.
   SEMAJE_PUBLISHED_BINDS: ${API_BIND_IP:-127.0.0.1},${WEB_BIND_IP:-127.0.0.1}
