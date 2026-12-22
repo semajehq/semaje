@@ -85,7 +85,7 @@ services:
   # Speech-to-text (semajehq/semaje-stt): Whisper + Omnilingual ASR (1,600+ languages). First start
   # downloads models into the sttmodels volume; readiness waits for them.
   stt:
-    image: ghcr.io/semajehq/semaje-stt:${SEMAJE_STT_VERSION:-2.0.0}
+    image: ghcr.io/semajehq/semaje-stt:${SEMAJE_STT_VERSION:-2.1.0}
     restart: unless-stopped
     environment:
       STT_ROUTING: ${STT_ROUTING:-auto}
@@ -257,7 +257,7 @@ services:
 
   # Web app (semajehq/semaje-web): nginx serving the app, proxying /api and /ws to api.
   frontend:
-    image: ghcr.io/semajehq/semaje-web:${SEMAJE_WEB_VERSION:-2.0.0}
+    image: ghcr.io/semajehq/semaje-web:${SEMAJE_WEB_VERSION:-2.1.0}
     restart: unless-stopped
     environment:
       SEMAJE_API_UPSTREAM: api:3001
@@ -270,7 +270,7 @@ services:
   meeting-bot:
     # Optional: joins Meet / Teams / Zoom (experimental) as a named participant and records audio.
     # docker compose --profile meeting-bot up -d   (see docs/meeting-bot.md)
-    image: ghcr.io/semajehq/semaje-meeting-bot:${SEMAJE_MEETING_BOT_VERSION:-1.0.0}
+    image: ghcr.io/semajehq/semaje-meeting-bot:${SEMAJE_MEETING_BOT_VERSION:-1.0.1}
     profiles: ["meeting-bot"]
     restart: unless-stopped
     # Time to finish uploading a recording on stop or upgrade (Docker's default is 10 s, which loses it).
