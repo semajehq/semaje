@@ -4,6 +4,7 @@ import type pg from 'pg'
 import { getPool } from '@semaje/db'
 import type { Principal, Role } from '@semaje/schemas'
 import { deleteBlobIfUnreferenced } from '../../storage/src/blobs.ts'
+import { inviteSecret } from '../../auth/src/secrets.ts'
 import { getStorage } from '../../storage/src/index.ts'
 import { inviteToken, verifyInviteToken } from '../../auth/src/oidc.ts'
 
@@ -33,7 +34,7 @@ export async function createWorkspaceInvite(
   pool: pg.Pool = getPool(),
 ) {
   const expiresAt = Date.now() + input.expiresInDays * 86_400_000
-  const secret = process.env.INVITE_SECRET || process.env.JWT_SECRET || 'dev-secret-change-me'
+  const secret = inviteSecret()
   const token = inviteToken({
     email: input.email.toLowerCase(), orgId: principal.orgId, role: input.role, expiresAt,
   }, secret)
@@ -49,7 +50,7 @@ export async function createWorkspaceInvite(
 export async function acceptWorkspaceInvite(
   token: string, password: string, displayName?: string, pool: pg.Pool = getPool(),
 ): Promise<Principal> {
-  const secret = process.env.INVITE_SECRET || process.env.JWT_SECRET || 'dev-secret-change-me'
+  const secret = inviteSecret()
   const decoded = verifyInviteToken(token, secret)
   if (!decoded) throw new Error('Invite is invalid or expired')
   const hash = createHash('sha256').update(token).digest('hex')
@@ -63,10 +64,18 @@ export async function acceptWorkspaceInvite(
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    const user = (await client.query(
-      `INSERT INTO users (email, password_hash, display_name) VALUES ($1,$2,$3)
-       ON CONFLICT (email) DO UPDATE SET display_name = COALESCE(users.display_name, EXCLUDED.display_name)
-       RETURNING id`,
+    // An invite must never hand out an existing account. Whoever holds the token (including the admin
+    // who created it) gets tokens for that user, so an existing account must prove its own password.
+    const existing = (await client.query(
+      `SELECT id, password_hash FROM users WHERE email = $1 FOR UPDATE`, [decoded.email],
+    )).rows[0]
+    if (existing && !(existing.password_hash && bcrypt.compareSync(password, existing.password_hash))) {
+      const error = new Error('This email already has an account. Enter that account\'s current password to join.') as Error & { status?: number }
+      error.status = 403
+      throw error
+    }
+    const user = existing ? { id: existing.id } : (await client.query(
+      `INSERT INTO users (email, password_hash, display_name) VALUES ($1,$2,$3) RETURNING id`,
       [decoded.email, bcrypt.hashSync(password, 10), displayName || decoded.email.split('@')[0]],
     )).rows[0]
     await client.query(

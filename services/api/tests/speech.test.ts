@@ -16,12 +16,18 @@ import { join as joinPath } from 'node:path'
 process.env.UPLOAD_TMP_DIR ||= mkdtempSync(joinPath(tmpdir(), 'semaje-api-test-'))
 import { sttTranscribe, SttError } from '../../speech/stt-client.ts'
 
+// Credentialed modes refuse placeholder/short secrets (auth/src/secrets.ts).
+process.env.JWT_SECRET ||= 'test-signing-secret-for-gate-tests-only-0123456789'
 const ORG = '22222222-2222-4222-8222-222222222222'
 const USER = '11111111-1111-4111-8111-111111111111'
 const token = signAccessToken({ userId: USER, orgId: ORG, role: 'owner', scopes: [] })
 const fakePool = {
   connect() { return Promise.resolve({ ...fakePool, release() {} }) },
-  query() { return Promise.resolve({ rows: [] }) },
+  // Tokens are re-checked against the current membership (auth principalFromToken).
+  query(text: string, values: unknown[] = []) {
+    if (text.includes('FROM memberships') && values[0] === USER && values[1] === ORG) return Promise.resolve({ rows: [{ role: 'owner' }], rowCount: 1 })
+    return Promise.resolve({ rows: [] })
+  },
 }
 
 type Seen = { path: string; headers: IncomingMessage['headers']; body: string }

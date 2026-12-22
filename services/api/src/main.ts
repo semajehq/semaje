@@ -9,6 +9,8 @@ import { attachRealtime } from '../../realtime/src/ws-server.ts'
 import { sttHealth } from '../../speech/stt-client.ts'
 import { ensureSeed } from '../../auth/src/index.ts'
 import { logInfo, logWarn } from '../../observability/src/logger.ts'
+import { assertSafeListener } from './listen.ts'
+import { assertAuthSecrets } from '../../auth/src/secrets.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 3001)
@@ -25,7 +27,15 @@ if (process.env.SERVE_FRONTEND !== 'false') {
 const server = createServer(app)
 attachRealtime(server)
 
-server.listen(PORT, process.env.API_LISTEN_HOST || '127.0.0.1', async () => {
+// Fail fast: credentialed auth modes need a real signing secret (secrets.ts).
+const { ephemeral: ephemeralSecret } = assertAuthSecrets()
+if (ephemeralSecret) logWarn('auth.ephemeral_secret', { detail: 'JWT_SECRET not set: tokens are signed with a random per-start secret and stop working on restart.' })
+const HOST = process.env.API_LISTEN_HOST || '127.0.0.1'
+// Throws before anything listens if the address would expose a login-free API (listen.ts).
+const { warning: listenWarning } = assertSafeListener(HOST)
+if (listenWarning) logWarn('api.unauthenticated_network', { host: HOST, detail: listenWarning })
+
+server.listen(PORT, HOST, async () => {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
   logInfo('api.ready', { host: address.address, port: address.port, websocketPath: '/ws' })

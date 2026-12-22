@@ -15,9 +15,16 @@ import { join as joinPath } from 'node:path'
 // Multipart temp files go to the OS temp dir, never the repo's uploads/ (read when createApp() runs).
 process.env.UPLOAD_TMP_DIR ||= mkdtempSync(joinPath(tmpdir(), 'semaje-api-test-'))
 
+// Credentialed modes refuse placeholder/short secrets (auth/src/secrets.ts).
+process.env.JWT_SECRET ||= 'test-signing-secret-for-gate-tests-only-0123456789'
 const ORG_A = '22222222-2222-4222-8222-222222222222'
 const USER_A = '11111111-1111-4111-8111-111111111111'
 const T_ID = '44444444-4444-4444-8444-444444444444'
+// Current memberships, as the database would report them (tokens are re-checked against this).
+const MEMBERS: Record<string, string> = {
+  [`${USER_A}:${ORG_A}`]: 'owner',
+  ['55555555-5555-4555-8555-555555555555:66666666-6666-4666-8666-666666666666']: 'owner',
+}
 
 // Scriptable fake pg pool: routes by SQL shape.
 const db = {
@@ -32,6 +39,10 @@ const fakePool = {
   },
   query(text: string, values: unknown[] = []) {
     if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return Promise.resolve({ rows: [] })
+    if (text.includes('SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2')) {
+      const role = MEMBERS[`${values[0]}:${values[1]}`]
+      return Promise.resolve({ rows: role ? [{ role }] : [], rowCount: role ? 1 : 0 })
+    }
     if (text.includes('SELECT id FROM orgs ORDER BY created_at')) return Promise.resolve({ rows: [{ id: ORG_A }] })
     if (text.includes('INSERT INTO transcripts')) {
       const row = {

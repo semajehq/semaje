@@ -20,7 +20,7 @@ import {
 } from '@semaje/schemas'
 import {
   registerUser, loginUser, signAccessToken, signRefreshToken, verifyToken,
-  generateApiKey, ensureSeed,
+  generateApiKey, ensureSeed, principalFromToken, AuthError,
 } from '../../auth/src/index.ts'
 import { getStorage, audioKey } from '../../storage/src/index.ts'
 import {
@@ -58,7 +58,7 @@ import {
 import { getOperationsSnapshot, renderPrometheus } from '../../observability/src/index.ts'
 import { logWarn } from '../../observability/src/logger.ts'
 import { deleteBlobIfUnreferenced, isDefiniteNoCommit, isStorageKeyConflict } from '../../storage/src/blobs.ts'
-import { requireAuth, requireScope, rateLimit, validate, errorHandler } from './middleware.ts'
+import { requireAuth, requireScope, rateLimit, authRateLimit, validate, errorHandler } from './middleware.ts'
 
 function isLocalRequest(ip = '') {
   const value = ip.replace(/^::ffff:/, '')
@@ -289,7 +289,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   })
 
   // ── Auth ───────────────────────────────────────────────────
-  app.post('/api/auth/register', validate(RegisterRequest), async (req, res, next) => {
+  app.post('/api/auth/register', authRateLimit(), validate(RegisterRequest), async (req, res, next) => {
     try {
       const p = await registerUser(req.body.email, req.body.password, req.body.displayName)
       res.status(201).json({
@@ -303,7 +303,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     }
   })
 
-  app.post('/api/auth/token', validate(LoginRequest), async (req, res, next) => {
+  app.post('/api/auth/token', authRateLimit(), validate(LoginRequest), async (req, res, next) => {
     try {
       const p = await loginUser(req.body.email, req.body.password)
       res.json({
@@ -314,17 +314,19 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     } catch (e) { next(e) }
   })
 
-  app.post('/api/auth/refresh', (req, res) => {
+  app.post('/api/auth/refresh', authRateLimit(), async (req, res, next) => {
     let principal: Principal
     try {
-      principal = verifyToken(String(req.body?.refreshToken || ''), 'refresh')
-    } catch {
-      return res.status(401).json({ error: 'Please sign in again.' })
+      // Membership re-checked: a removed member cannot refresh, and the role is the current one.
+      principal = await principalFromToken(String(req.body?.refreshToken || ''), 'refresh')
+    } catch (e) {
+      if (e instanceof AuthError) return res.status(401).json({ error: 'Please sign in again.' })
+      return next(e)
     }
     res.json({ accessToken: signAccessToken(principal) })
   })
 
-  app.post('/api/auth/invites/accept', rateLimit(), validate(AcceptInviteRequest), async (req, res, next) => {
+  app.post('/api/auth/invites/accept', authRateLimit(), validate(AcceptInviteRequest), async (req, res, next) => {
     try {
       const principal = await acceptWorkspaceInvite(req.body.token, req.body.password, req.body.displayName)
       await auditEvent(principal, 'invite.accepted', { type: 'user', id: principal.userId }, auditContext(req))
@@ -333,7 +335,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
         principal,
       })
     } catch (e: any) {
-      e.status = 400
+      e.status = e.status === 403 ? 403 : 400
       next(e)
     }
   })
@@ -427,6 +429,40 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       }, auditContext(req))
       res.json({ member })
     } catch (e) { next(e) }
+  })
+
+  // Offboarding: removes the membership and revokes the member's API keys for this workspace in one
+  // transaction. Their sessions end at once: every token use re-checks the membership.
+  app.delete('/api/admin/members/:userId', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
+    const client = await getPool().connect()
+    try {
+      if (req.principal!.role !== 'owner') return res.status(403).json({ error: 'Owner access required' })
+      const userId = routeParam(req, 'userId')
+      await client.query('BEGIN')
+      const current = (await client.query(
+        `SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE`, [req.principal!.orgId, userId],
+      )).rows[0]
+      if (!current) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Member not found' }) }
+      if (current.role === 'owner') {
+        const owners = Number((await client.query(
+          `SELECT count(*)::int AS count FROM memberships WHERE org_id = $1 AND role = 'owner'`, [req.principal!.orgId],
+        )).rows[0]?.count || 0)
+        if (owners <= 1) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'The last owner cannot be removed.' }) }
+      }
+      await client.query(`DELETE FROM memberships WHERE org_id = $1 AND user_id = $2`, [req.principal!.orgId, userId])
+      const keys = (await client.query(
+        `UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND owner_id = $2 AND revoked_at IS NULL RETURNING id`,
+        [req.principal!.orgId, userId],
+      )).rowCount
+      await client.query('COMMIT')
+      await auditEvent(req.principal!, 'member.removed', {
+        type: 'user', id: userId, metadata: { role: current.role, apiKeysRevoked: keys },
+      }, auditContext(req))
+      res.json({ removed: true, apiKeysRevoked: keys })
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {})
+      next(e)
+    } finally { client.release() }
   })
 
   app.post('/api/admin/workspaces', requireAuth(), requireScope('admin'), rateLimit(), validate(WorkspaceRequest), async (req, res, next) => {

@@ -6,8 +6,13 @@ import {
   signAccessToken, signRefreshToken, verifyToken,
   generateApiKey, parseApiKey, verifyApiKeySecret,
   assertSameOrg, assertRoleAtLeast, ForbiddenError,
-  authenticate, ensureSeed, _resetSeed, AuthError,
+  authenticate, ensureSeed, _resetSeed, AuthError, DUMMY_PASSWORD_HASH,
 } from '../src/index.ts'
+import { signingSecret, assertAuthSecrets, AuthConfigError, MIN_SECRET_LENGTH } from '../src/secrets.ts'
+import jwt from 'jsonwebtoken'
+
+// Credentialed modes refuse placeholder/short secrets (secrets.ts).
+process.env.JWT_SECRET ||= 'test-signing-secret-for-gate-tests-only-0123456789'
 
 const P = { userId: '11111111-1111-4111-8111-111111111111', orgId: '22222222-2222-4222-8222-222222222222', role: 'owner' as const, scopes: ['read'] }
 
@@ -54,7 +59,7 @@ test('role gate ranks viewer < member < admin < owner', () => {
 })
 
 // Fake pg pool: answers the seed queries in order.
-function fakeSeedPool() {
+function fakeSeedPool(memberRole: string | null = 'owner') {
   const calls: string[] = []
   return {
     calls,
@@ -62,6 +67,7 @@ function fakeSeedPool() {
       calls.push(text)
       if (text.includes('INSERT INTO orgs')) return Promise.resolve({ rows: [{ id: P.orgId }] })
       if (text.includes('INSERT INTO users')) return Promise.resolve({ rows: [{ id: P.userId }] })
+      if (text.includes('SELECT role FROM memberships')) return Promise.resolve({ rows: memberRole ? [{ role: memberRole }] : [] })
       return Promise.resolve({ rows: [] })
     },
   }
@@ -85,7 +91,7 @@ test('local-db mode rejects requests with no credentials', async () => {
   process.env.AUTH_ADAPTER = 'single-user'
 })
 
-test('a valid JWT authenticates regardless of adapter', async () => {
+test('a valid JWT for a current member authenticates regardless of adapter', async () => {
   process.env.AUTH_ADAPTER = 'local-db'
   const tok = signAccessToken(P)
   const principal = await authenticate({ authorization: `Bearer ${tok}` }, fakeSeedPool() as never)
@@ -101,4 +107,47 @@ test('ensureSeed is idempotent per process', async () => {
   assert.deepEqual(a, b)
   const inserts = pool.calls.filter(c => c.includes('INSERT INTO orgs')).length
   assert.equal(inserts, 1)
+})
+
+// ── Regression: token trust and secrets ──────────────────────────────────────
+
+test('a JWT stops working as soon as the membership is removed', async () => {
+  process.env.AUTH_ADAPTER = 'local-db'
+  const tok = signAccessToken(P)
+  await assert.rejects(authenticate({ authorization: `Bearer ${tok}` }, fakeSeedPool(null) as never), AuthError)
+  process.env.AUTH_ADAPTER = 'single-user'
+})
+
+test('the role comes from the current membership, not the token (demotion applies at once)', async () => {
+  process.env.AUTH_ADAPTER = 'local-db'
+  const tok = signAccessToken(P)  // claims owner
+  const principal = await authenticate({ authorization: `Bearer ${tok}` }, fakeSeedPool('viewer') as never)
+  assert.equal(principal.role, 'viewer')
+  process.env.AUTH_ADAPTER = 'single-user'
+})
+
+test('tokens signed with a published placeholder, or alg=none, are rejected', () => {
+  const claims = { sub: P.userId, org: P.orgId, role: 'owner', scopes: [], typ: 'access' }
+  for (const fake of ['change-me-in-production', 'dev-secret-change-me']) {
+    assert.throws(() => verifyToken(jwt.sign(claims, fake), 'access'))
+  }
+  const none = jwt.sign(claims, '', { algorithm: 'none' } as jwt.SignOptions)
+  assert.throws(() => verifyToken(none, 'access'))
+})
+
+test('signing secret policy: placeholders and short values are never used', () => {
+  const good = 'x'.repeat(MIN_SECRET_LENGTH)
+  assert.equal(signingSecret({ JWT_SECRET: good, AUTH_ADAPTER: 'local-db' }), good)
+  for (const bad of [undefined, '', 'change-me-in-production', 'dev-secret-change-me', 'short-secret']) {
+    assert.throws(() => signingSecret({ JWT_SECRET: bad, AUTH_ADAPTER: 'local-db' }), AuthConfigError, String(bad))
+    assert.throws(() => signingSecret({ JWT_SECRET: bad, AUTH_ADAPTER: 'oidc' }), AuthConfigError, String(bad))
+    const single = signingSecret({ JWT_SECRET: bad, AUTH_ADAPTER: 'single-user' })
+    assert.ok(single.length >= 64 && single !== bad, 'single-user gets a random per-process secret')
+    assert.equal(assertAuthSecrets({ JWT_SECRET: bad }).ephemeral, true)
+  }
+  assert.equal(assertAuthSecrets({ JWT_SECRET: good, AUTH_ADAPTER: 'local-db' }).ephemeral, false)
+})
+
+test('unknown-email logins pay the same bcrypt cost as wrong passwords', () => {
+  assert.match(DUMMY_PASSWORD_HASH, /^\$2[aby]\$10\$/, 'a real cost-10 bcrypt hash, so compare does full work')
 })

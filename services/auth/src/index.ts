@@ -14,6 +14,7 @@ import { parseApiKey, verifyApiKeySecret } from './apikeys.ts'
 export { signAccessToken, signRefreshToken, verifyToken } from './tokens.ts'
 export { generateApiKey, parseApiKey, verifyApiKeySecret } from './apikeys.ts'
 export { assertSameOrg, assertRoleAtLeast, ForbiddenError } from './tenancy.ts'
+export { assertAuthSecrets, signingSecret, inviteSecret, AuthConfigError } from './secrets.ts'
 
 export class AuthError extends Error {
   status = 401
@@ -59,18 +60,60 @@ export async function registerUser(
 ): Promise<Principal> {
   if (ADAPTER() === 'single-user') throw new AuthError('Registration disabled in single-user mode')
   const hash = bcrypt.hashSync(password, 10)
-  const user = await pool.query(
-    `INSERT INTO users (email, password_hash, display_name) VALUES ($1, $2, $3) RETURNING id`,
-    [email.toLowerCase(), hash, displayName || email.split('@')[0]],
-  )
-  const userId = user.rows[0].id
-  // Each new registration gets its own org (owner). Invites come in Phase 3.
-  const org = await pool.query(`INSERT INTO orgs (name) VALUES ($1) RETURNING id`,
-    [`${displayName || email.split('@')[0]}'s workspace`])
-  const orgId = org.rows[0].id
-  await pool.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`,
-    [userId, orgId])
-  return { userId, orgId, role: 'owner', scopes: [], via: 'jwt' }
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    // Self-service sign-up is off unless the operator enables it; the first account on an empty install
+    // is always allowed (it becomes the first owner). The lock makes "first" exact under concurrency.
+    await client.query(`SELECT pg_advisory_xact_lock(7312, 1)`)
+    if (process.env.ALLOW_PUBLIC_REGISTRATION !== 'true') {
+      const anyone = (await client.query(`SELECT 1 FROM users WHERE password_hash IS NOT NULL LIMIT 1`)).rowCount
+      if (anyone) {
+        const error = new Error('Registration is closed on this server. Ask a workspace admin for an invite.') as Error & { status?: number }
+        error.status = 403
+        throw error
+      }
+    }
+    const user = await client.query(
+      `INSERT INTO users (email, password_hash, display_name) VALUES ($1, $2, $3) RETURNING id`,
+      [email.toLowerCase(), hash, displayName || email.split('@')[0]],
+    )
+    const userId = user.rows[0].id
+    // Each new registration gets its own org (owner); others join through invites.
+    const org = await client.query(`INSERT INTO orgs (name) VALUES ($1) RETURNING id`,
+      [`${displayName || email.split('@')[0]}'s workspace`])
+    const orgId = org.rows[0].id
+    await client.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`,
+      [userId, orgId])
+    await client.query('COMMIT')
+    return { userId, orgId, role: 'owner', scopes: [], via: 'jwt' }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+// A valid bcrypt hash (cost 10) of a random value: comparing against it costs the same as a real
+// check, so a login for an unknown email takes as long as one with a wrong password.
+export const DUMMY_PASSWORD_HASH = bcrypt.hashSync(Math.random().toString(36), 10)
+
+/**
+ * The principal for a verified token, as the database says it is now: the membership must still
+ * exist, and the role comes from it (not from the token), so removal or demotion applies at once.
+ */
+export async function principalFromToken(
+  token: string, expected: 'access' | 'refresh', pool: pg.Pool = getPool(),
+): Promise<Principal> {
+  let claimed: Principal
+  try { claimed = verifyToken(token, expected) }
+  catch { throw new AuthError(expected === 'refresh' ? 'Please sign in again.' : 'Invalid or expired token') }
+  const row = (await pool.query(
+    `SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, [claimed.userId, claimed.orgId],
+  )).rows[0]
+  if (!row) throw new AuthError(expected === 'refresh' ? 'Please sign in again.' : 'Your access to this workspace has ended.')
+  return { ...claimed, role: row.role }
 }
 
 export async function loginUser(
@@ -83,7 +126,9 @@ export async function loginUser(
     [email.toLowerCase()],
   )
   const row = res.rows[0]
-  if (!row?.password_hash || !bcrypt.compareSync(password, row.password_hash)) {
+  // Always run one bcrypt comparison so response time does not reveal whether the email exists.
+  const matches = bcrypt.compareSync(password, row?.password_hash || DUMMY_PASSWORD_HASH)
+  if (!row?.password_hash || !matches) {
     throw new AuthError('Invalid email or password')
   }
   await pool.query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [row.id])
@@ -121,10 +166,7 @@ export async function authenticate(
   }
 
   // 2. JWT
-  if (header?.startsWith('Bearer ')) {
-    try { return verifyToken(header.slice(7), 'access') }
-    catch { throw new AuthError('Invalid or expired token') }
-  }
+  if (header?.startsWith('Bearer ')) return principalFromToken(header.slice(7), 'access', pool)
 
   // 3. single-user mode: no credentials required
   if (ADAPTER() === 'single-user') {
