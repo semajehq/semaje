@@ -282,6 +282,25 @@ test('integration status is credential-free and starts with empty routes', async
   assert.equal(JSON.stringify(body).includes('PASSWORD'), false)
 })
 
+test('adding a webhook without a real WEBHOOK_SECRET is refused with the fix, not signed with a default', async () => {
+  const previous = process.env.WEBHOOK_SECRET, strict = process.env.STRICT_LOCAL_MODE
+  delete process.env.STRICT_LOCAL_MODE
+  try {
+    for (const value of [undefined, 'change-me-webhooks', 'short']) {
+      if (value === undefined) delete process.env.WEBHOOK_SECRET; else process.env.WEBHOOK_SECRET = value
+      const res = await fetch(`${base}/api/integrations/webhooks`, {
+        method: 'POST', headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'route', url: 'https://hooks.example.test/x', events: ['job.succeeded'] }),
+      })
+      assert.equal(res.status, 409, `WEBHOOK_SECRET=${value}`)
+      assert.match(((await res.json()) as { error: string }).error, /Set WEBHOOK_SECRET/)
+    }
+  } finally {
+    if (previous == null) delete process.env.WEBHOOK_SECRET; else process.env.WEBHOOK_SECRET = previous
+    if (strict != null) process.env.STRICT_LOCAL_MODE = strict
+  }
+})
+
 test('garbage token → 401, garbage share token → 404', async () => {
   const bad = await fetch(`${base}/api/transcripts`, {
     headers: { Authorization: 'Bearer not-a-jwt' },

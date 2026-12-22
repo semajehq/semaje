@@ -10,6 +10,7 @@ import type { Principal, JobInput } from '@semaje/schemas'
 import { assertTransition, buildWebhookPayload, nextWebhookDelayMs, signWebhookBody } from './state.ts'
 import { lockBlobForReference } from '../../storage/src/blobs.ts'
 import { logError, logWarn } from '../../observability/src/logger.ts'
+import { webhookSecret } from '../../auth/src/secrets.ts'
 
 export { canTransition, assertTransition, buildWebhookPayload } from './state.ts'
 
@@ -189,7 +190,11 @@ export async function notifyWebhook(job: {
   }
   const payload = buildWebhookPayload(job)
   const body = JSON.stringify(payload)
-  const secret = process.env.WEBHOOK_SECRET || 'change-me-webhooks'
+  const secret = webhookSecret()
+  if (!secret) {
+    logWarn('webhook.not_sent', { jobId: job.id, reason: 'WEBHOOK_SECRET not set: refusing to sign with a known value' })
+    return
+  }
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       const response = await fetch(job.webhook_url, {

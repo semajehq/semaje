@@ -59,6 +59,7 @@ import { getOperationsSnapshot, renderPrometheus } from '../../observability/src
 import { logWarn } from '../../observability/src/logger.ts'
 import { deleteBlobIfUnreferenced, isDefiniteNoCommit, isStorageKeyConflict } from '../../storage/src/blobs.ts'
 import { requireAuth, requireScope, rateLimit, authRateLimit, validate, errorHandler } from './middleware.ts'
+import { webhookSecret, WEBHOOK_SECRET_MISSING } from '../../auth/src/secrets.ts'
 
 function isLocalRequest(ip = '') {
   const value = ip.replace(/^::ffff:/, '')
@@ -1015,7 +1016,9 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     try {
       if (!['owner', 'admin'].includes(req.principal!.role)) return res.status(403).json({ error: 'Admin access required' })
       if (process.env.STRICT_LOCAL_MODE === 'true') return res.status(403).json({ error: 'External webhooks are disabled in strict local mode.' })
-      const hash = createHash('sha256').update(process.env.WEBHOOK_SECRET || 'change-me-webhooks').digest('hex')
+      const secret = webhookSecret()
+      if (!secret) return res.status(409).json({ error: WEBHOOK_SECRET_MISSING })
+      const hash = createHash('sha256').update(secret).digest('hex')
       const row = await getPool().query(
         `INSERT INTO webhooks (org_id, name, url, secret_hash, events)
          VALUES ($1,$2,$3,$4,$5) RETURNING id, name, url, events, created_at`,

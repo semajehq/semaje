@@ -137,7 +137,7 @@ export const UpdateTranscriptRequest = z.object({
 })
 
 export const RenameSpeakerRequest = z.object({
-  name: z.string().trim().min(1, "Give the key a name.").max(120),
+  name: z.string().trim().min(1, "Give the speaker a name.").max(120),
 })
 
 export const GlossaryTermRequest = z.object({
@@ -173,12 +173,12 @@ export const KnowledgeSearchQuery = z.object({
 })
 
 export const CollectionRequest = z.object({
-  name: z.string().trim().min(1, "Give the key a name.").max(120),
+  name: z.string().trim().min(1, "Give the collection a name.").max(120),
   color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#0f8f83'),
 })
 
 export const SavedSearchRequest = z.object({
-  name: z.string().trim().min(1, "Give the key a name.").max(120),
+  name: z.string().trim().min(1, "Give the saved search a name.").max(120),
   query: z.record(z.unknown()),
 })
 
@@ -260,7 +260,7 @@ export const IntegrationEvent = z.enum([
 export type IntegrationEvent = z.infer<typeof IntegrationEvent>
 
 export const WebhookRequest = z.object({
-  name: z.string().trim().min(1, "Give the key a name.").max(120),
+  name: z.string().trim().min(1, "Give the webhook a name.").max(120),
   url: z.string().url(),
   events: z.array(IntegrationEvent).min(1).max(4),
 })

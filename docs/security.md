@@ -26,6 +26,7 @@ Tests: `services/api/tests/listener.test.ts`.
 |---|---|---|
 | `JWT_SECRET` | Signs access and refresh tokens (HS256 only). | `single-user`: a random secret for this process, so sessions end on restart. Any other mode: the API refuses to start. |
 | `INVITE_SECRET` | Signs workspace invites. Falls back to `JWT_SECRET`. | Same as above. |
+| `WEBHOOK_SECRET` | Signs outgoing webhooks (`X-Semaje-Signature`). | Webhooks can't be added (409 with the fix), and job webhooks are not sent. Until 2026-12-22 the default was the public value `change-me-webhooks`, so any signature made with it can be forged: rotate it. |
 
 A secret must be at least 32 characters, and it can't be a known placeholder such as `change-me-in-production`
 (`services/auth/src/secrets.ts`). There is no hard-coded fallback secret. Verification accepts only HS256, so a token

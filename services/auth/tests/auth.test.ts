@@ -8,7 +8,7 @@ import {
   assertSameOrg, assertRoleAtLeast, ForbiddenError,
   authenticate, ensureSeed, _resetSeed, AuthError, DUMMY_PASSWORD_HASH,
 } from '../src/index.ts'
-import { signingSecret, assertAuthSecrets, AuthConfigError, MIN_SECRET_LENGTH } from '../src/secrets.ts'
+import { signingSecret, assertAuthSecrets, AuthConfigError, MIN_SECRET_LENGTH, webhookSecret } from '../src/secrets.ts'
 import jwt from 'jsonwebtoken'
 
 // Credentialed modes refuse placeholder/short secrets (secrets.ts).
@@ -150,4 +150,12 @@ test('signing secret policy: placeholders and short values are never used', () =
 
 test('unknown-email logins pay the same bcrypt cost as wrong passwords', () => {
   assert.match(DUMMY_PASSWORD_HASH, /^\$2[aby]\$10\$/, 'a real cost-10 bcrypt hash, so compare does full work')
+})
+
+test('webhook secret: unset, the old compose default, and short values are treated as not set', () => {
+  assert.equal(webhookSecret({}), null)
+  assert.equal(webhookSecret({ WEBHOOK_SECRET: 'change-me-webhooks' }), null)
+  assert.equal(webhookSecret({ WEBHOOK_SECRET: 'x'.repeat(MIN_SECRET_LENGTH - 1) }), null)
+  const real = 'w'.repeat(MIN_SECRET_LENGTH)
+  assert.equal(webhookSecret({ WEBHOOK_SECRET: `  ${real}  ` }), real)
 })

@@ -15,3 +15,18 @@ test('API key name: blank and whitespace-only are rejected, surrounding space is
   assert.equal(CreateApiKeyRequest.safeParse({ name: 'x', scopes: [] }).success, false, 'at least one scope')
   assert.equal(CreateApiKeyRequest.safeParse({ name: 'x'.repeat(121) }).success, false)
 })
+
+test('every named resource refuses a blank name with its own message', async () => {
+  const s = await import('@semaje/schemas')
+  const cases: Array<[string, unknown, RegExp]> = [
+    ['RenameSpeakerRequest', { name: ' ' }, /speaker/],
+    ['CollectionRequest', { name: ' ' }, /collection/],
+    ['SavedSearchRequest', { name: ' ', query: {} }, /saved search/],
+    ['WebhookRequest', { name: ' ', url: 'https://example.com/h', events: ['job.succeeded'] }, /webhook/],
+  ]
+  for (const [schema, body, msg] of cases) {
+    const r = (s as unknown as Record<string, { safeParse(b: unknown): { success: boolean; error?: { issues: unknown[] } } }>)[schema].safeParse(body)
+    assert.equal(r.success, false, schema)
+    assert.match(JSON.stringify(r.error!.issues), msg, schema)
+  }
+})
