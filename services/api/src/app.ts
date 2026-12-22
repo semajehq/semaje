@@ -20,7 +20,7 @@ import {
 } from '@semaje/schemas'
 import {
   registerUser, loginUser, signAccessToken, signRefreshToken, verifyToken,
-  generateApiKey, ensureSeed,
+  generateApiKey, ensureSeed, principalFromToken, AuthError,
 } from '../../auth/src/index.ts'
 import { getStorage, audioKey } from '../../storage/src/index.ts'
 import {
@@ -39,6 +39,7 @@ import {
 import { ttsHealth, ttsSynthesize, ttsVoices, TtsError } from '../../speech/tts-client.ts'
 import { needsLlm, renderPlainTranscript, buildTranscriptContext } from '../../pipeline/src/index.ts'
 import { createLlm, runWithFallback } from '../../llm/src/index.ts'
+import { discoverModels, LLM_PROVIDERS } from '../../llm/src/discovery.ts'
 // @ts-ignore — plain JS prompt library shared with the worker and evals
 import { TASK_DEFINITIONS, CATEGORIES } from '../../llm/src/prompts.js'
 import { runMeetingWithFallback } from '../../llm/src/structured.ts'
@@ -56,7 +57,11 @@ import {
   runRetention, saveRetentionPolicy,
 } from '../../admin/src/index.ts'
 import { getOperationsSnapshot, renderPrometheus } from '../../observability/src/index.ts'
-import { requireAuth, requireScope, rateLimit, validate, errorHandler } from './middleware.ts'
+import { logWarn } from '../../observability/src/logger.ts'
+import { deleteBlobIfUnreferenced, isDefiniteNoCommit, isStorageKeyConflict } from '../../storage/src/blobs.ts'
+import { requireAuth, requireScope, rateLimit, authRateLimit, validate, errorHandler } from './middleware.ts'
+import { webhookSecret, WEBHOOK_SECRET_MISSING } from '../../auth/src/secrets.ts'
+import { createHandoff, finishLogin, oidcSettings, OidcError, OIDC_BINDING_COOKIE, readCookie, redeemHandoff, startLogin } from '../../auth/src/oidc.ts'
 
 function isLocalRequest(ip = '') {
   const value = ip.replace(/^::ffff:/, '')
@@ -137,12 +142,33 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     const key = audioKey(principal.orgId, blobId, ext)
     const storage = await getStorage()
     await storage.put(key, await readFile(file.path), file.mimetype)
-    const row = await getPool().query(
-      `INSERT INTO audio_blobs (id, org_id, owner_id, storage_key, mime_type, size_bytes)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, storage_key, mime_type, size_bytes`,
-      [blobId, principal.orgId, principal.userId, key, file.mimetype, file.size],
-    )
-    return row.rows[0]
+    try {
+      const row = await getPool().query(
+        `INSERT INTO audio_blobs (id, org_id, owner_id, storage_key, mime_type, size_bytes)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, storage_key, mime_type, size_bytes`,
+        [blobId, principal.orgId, principal.userId, key, file.mimetype, file.size],
+      )
+      return row.rows[0]
+    } catch (error) {
+      // No row means retention can never find this file: remove it, but only when the INSERT certainly
+      // did not commit (a lost connection may have created the row) and the key is not someone else's.
+      if (isDefiniteNoCommit(error) && !isStorageKeyConflict(error)) await storage.delete(key).catch(() => {})
+      else logWarn('upload.retained_ambiguous', { storageKey: key, error: (error as Error)?.message })
+      throw error
+    }
+  }
+
+  /**
+   * Remove an upload this request stored, only if nothing references it (row-locked check, see
+   * storage/src/blobs.ts). Failures keep the blob: an extra file is recoverable, a missing one is not.
+   */
+  const discardUpload = async (principal: Principal, blob: { id: string }) => {
+    try {
+      const outcome = await deleteBlobIfUnreferenced(getPool(), await getStorage(), principal.orgId, blob.id)
+      if (outcome !== 'deleted') logWarn('upload.kept', { blobId: blob.id, reason: outcome })
+    } catch (error: any) {
+      logWarn('upload.discard_failed', { blobId: blob.id, error: error.message })
+    }
   }
 
   const parseJsonField = (value: unknown, fallback: unknown) => {
@@ -157,12 +183,28 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   }
 
   // ── Health ─────────────────────────────────────────────────
+  // Liveness stays 200 while the process can answer (restarting the API does not fix a database
+  // outage); `database.reachable` and /api/ready report whether requests can actually be served.
+  const databaseReachable = async (): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined
+    try {
+      return await Promise.race([
+        getPool().query('SELECT 1').then(() => true),
+        new Promise<boolean>(r => { timer = setTimeout(() => r(false), 2000) }),
+      ])
+    } catch { return false } finally { clearTimeout(timer) }
+  }
+  app.get('/api/ready', async (_req, res) => {
+    const reachable = await databaseReachable()
+    res.status(reachable ? 200 : 503).json({ ready: reachable, database: { reachable } })
+  })
   app.get('/api/health', async (_req, res) => {
-    const [w, t] = await Promise.all([sttHealth(), ttsHealth()])
+    const [w, t, db] = await Promise.all([sttHealth(), ttsHealth(), databaseReachable()])
     res.json({
       ok: true,
       name: 'semaje',
       mode: process.env.AUTH_ADAPTER || 'single-user',
+      database: { reachable: db },
       stt: { reachable: w.ok === true, backend: w.backend ?? null, engines: w.engines ?? null },
       tts: { reachable: t.ok === true, allowNoncommercial: t.allowNoncommercial ?? null },
       llmAdapter: process.env.LLM_ADAPTER || 'ollama',
@@ -186,6 +228,11 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
           sttLanguages(),
           ttsVoices().catch(() => ({ voices: [] as Array<Record<string, any>>, allowNoncommercial: false })),
         ])
+        // The TTS catalog lists every voice it knows, installed or not. Only voices that can speak now
+        // count as coverage: installed (older TTS builds without the field listed installed voices only)
+        // and allowed by the operator's license setting. The rest are reported as `catalog`.
+        const servable = (v: Record<string, any>) =>
+          v.installed !== false && !(v.noncommercial && !tts.allowNoncommercial)
         const voicesByLanguage = new Map<string, Array<Record<string, any>>>()
         for (const voice of tts.voices) {
           const list = voicesByLanguage.get(voice.language) || []
@@ -193,11 +240,12 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
           voicesByLanguage.set(voice.language, list)
         }
         const languages = stt.languages.map((lang: Record<string, any>) => {
-          const voices = voicesByLanguage.get(lang.code) || []
+          const all = voicesByLanguage.get(lang.code) || []
+          const ready = all.filter(servable)
           return {
             code: lang.code, name: lang.name, iso1: lang.iso1, whisper: lang.whisper, aliases: lang.aliases,
             engines: lang.engines, whisperStrong: lang.whisperStrong, translate: lang.translate,
-            tts: { voices: voices.length, engines: [...new Set(voices.map(v => v.engine))] },
+            tts: { voices: ready.length, engines: [...new Set(ready.map(v => v.engine))], catalog: all.length },
           }
         })
         languagesCache = {
@@ -260,7 +308,68 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   })
 
   // ── Auth ───────────────────────────────────────────────────
-  app.post('/api/auth/register', validate(RegisterRequest), async (req, res, next) => {
+  // ── Single sign-on (OpenID Connect; docs/sso.md) ───────────
+  // Password routes are off when the server signs in only through the identity provider.
+  const passwordLoginDisabled = (res: express.Response) => {
+    if (process.env.AUTH_ADAPTER !== 'oidc') return false
+    res.status(403).json({ error: `This server signs in through ${oidcSettings().displayName}. Use the single sign-on button.`, code: 'sso_only' })
+    return true
+  }
+
+  app.get('/api/auth/oidc/config', (_req, res) => {
+    const s = oidcSettings()
+    const mode = process.env.AUTH_ADAPTER || 'single-user'
+    res.json({ enabled: mode !== 'single-user' && s.enabled, displayName: s.displayName, passwordLogin: mode === 'local-db' })
+  })
+
+  app.get('/api/auth/oidc/start', authRateLimit(), async (req, res, next) => {
+    try {
+      const s = oidcSettings()
+      if ((process.env.AUTH_ADAPTER || 'single-user') === 'single-user' || !s.enabled) return res.status(404).json({ error: 'Single sign-on is not set up on this server.' })
+      const { authorizationUrl, browserBinding } = await startLogin(getPool(), s, req.query.return)
+      const secure = s.redirectUri.startsWith('https:')
+      res.setHeader('Set-Cookie', `${OIDC_BINDING_COOKIE}=${browserBinding}; HttpOnly; SameSite=Lax; Path=/api/auth/oidc; Max-Age=600${secure ? '; Secure' : ''}`)
+      res.setHeader('Cache-Control', 'no-store')
+      res.redirect(302, authorizationUrl)
+    } catch (e) { next(e) }
+  })
+
+  app.get('/api/auth/oidc/callback', authRateLimit(), async (req, res) => {
+    const s = oidcSettings()
+    const back = (fragment: Record<string, string>) => {
+      res.setHeader('Set-Cookie', `${OIDC_BINDING_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/auth/oidc; Max-Age=0`)
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.redirect(302, `${s.webAppUrl}/login/callback#${new URLSearchParams(fragment)}`)
+    }
+    if ((process.env.AUTH_ADAPTER || 'single-user') === 'single-user' || !s.enabled) return res.status(404).json({ error: 'Single sign-on is not set up on this server.' })
+    try {
+      const outcome = await finishLogin(getPool(), s, {
+        code: req.query.code, state: req.query.state, error: req.query.error, browserBinding: readCookie(req.headers.cookie, OIDC_BINDING_COOKIE),
+      })
+      await auditEvent(outcome.principal, outcome.created ? 'user.sso_created' : 'user.sso_login', { type: 'user', id: outcome.principal.userId, metadata: { issuer: s.issuer } }, auditContext(req))
+      back({ handoff: await createHandoff(getPool(), outcome.principal), return: outcome.returnTo })
+    } catch (e: any) {
+      logWarn('auth.sso_failed', { error: e.message, code: e.code, requestId: req.requestId })
+      back({ error: e instanceof OidcError ? e.message : 'Single sign-on failed. Try again, or ask your administrator.' })
+    }
+  })
+
+  app.post('/api/auth/oidc/exchange', authRateLimit(), async (req, res, next) => {
+    try {
+      const principal = await redeemHandoff(getPool(), req.body?.handoff)
+      if (!principal) return res.status(401).json({ error: 'This sign-in has expired. Start again.' })
+      const user = (await getPool().query(`SELECT email, display_name FROM users WHERE id = $1`, [principal.userId])).rows[0]
+      res.setHeader('Cache-Control', 'no-store')
+      res.json({
+        accessToken: signAccessToken(principal), refreshToken: signRefreshToken(principal),
+        user: { id: principal.userId, email: user?.email ?? null, displayName: user?.display_name ?? null },
+      })
+    } catch (e) { next(e) }
+  })
+
+  app.post('/api/auth/register', authRateLimit(), validate(RegisterRequest), async (req, res, next) => {
+    if (passwordLoginDisabled(res)) return
     try {
       const p = await registerUser(req.body.email, req.body.password, req.body.displayName)
       res.status(201).json({
@@ -274,7 +383,8 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     }
   })
 
-  app.post('/api/auth/token', validate(LoginRequest), async (req, res, next) => {
+  app.post('/api/auth/token', authRateLimit(), validate(LoginRequest), async (req, res, next) => {
+    if (passwordLoginDisabled(res)) return
     try {
       const p = await loginUser(req.body.email, req.body.password)
       res.json({
@@ -285,17 +395,19 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     } catch (e) { next(e) }
   })
 
-  app.post('/api/auth/refresh', (req, res) => {
+  app.post('/api/auth/refresh', authRateLimit(), async (req, res, next) => {
     let principal: Principal
     try {
-      principal = verifyToken(String(req.body?.refreshToken || ''), 'refresh')
-    } catch {
-      return res.status(401).json({ error: 'Please sign in again.' })
+      // Membership re-checked: a removed member cannot refresh, and the role is the current one.
+      principal = await principalFromToken(String(req.body?.refreshToken || ''), 'refresh')
+    } catch (e) {
+      if (e instanceof AuthError) return res.status(401).json({ error: 'Please sign in again.' })
+      return next(e)
     }
     res.json({ accessToken: signAccessToken(principal) })
   })
 
-  app.post('/api/auth/invites/accept', rateLimit(), validate(AcceptInviteRequest), async (req, res, next) => {
+  app.post('/api/auth/invites/accept', authRateLimit(), validate(AcceptInviteRequest), async (req, res, next) => {
     try {
       const principal = await acceptWorkspaceInvite(req.body.token, req.body.password, req.body.displayName)
       await auditEvent(principal, 'invite.accepted', { type: 'user', id: principal.userId }, auditContext(req))
@@ -304,7 +416,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
         principal,
       })
     } catch (e: any) {
-      e.status = 400
+      e.status = e.status === 403 ? 403 : 400
       next(e)
     }
   })
@@ -398,6 +510,40 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       }, auditContext(req))
       res.json({ member })
     } catch (e) { next(e) }
+  })
+
+  // Offboarding: removes the membership and revokes the member's API keys for this workspace in one
+  // transaction. Their sessions end at once: every token use re-checks the membership.
+  app.delete('/api/admin/members/:userId', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
+    const client = await getPool().connect()
+    try {
+      if (req.principal!.role !== 'owner') return res.status(403).json({ error: 'Owner access required' })
+      const userId = routeParam(req, 'userId')
+      await client.query('BEGIN')
+      const current = (await client.query(
+        `SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE`, [req.principal!.orgId, userId],
+      )).rows[0]
+      if (!current) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Member not found' }) }
+      if (current.role === 'owner') {
+        const owners = Number((await client.query(
+          `SELECT count(*)::int AS count FROM memberships WHERE org_id = $1 AND role = 'owner'`, [req.principal!.orgId],
+        )).rows[0]?.count || 0)
+        if (owners <= 1) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'The last owner cannot be removed.' }) }
+      }
+      await client.query(`DELETE FROM memberships WHERE org_id = $1 AND user_id = $2`, [req.principal!.orgId, userId])
+      const keys = (await client.query(
+        `UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND owner_id = $2 AND revoked_at IS NULL RETURNING id`,
+        [req.principal!.orgId, userId],
+      )).rowCount
+      await client.query('COMMIT')
+      await auditEvent(req.principal!, 'member.removed', {
+        type: 'user', id: userId, metadata: { role: current.role, apiKeysRevoked: keys },
+      }, auditContext(req))
+      res.json({ removed: true, apiKeysRevoked: keys })
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {})
+      next(e)
+    } finally { client.release() }
   })
 
   app.post('/api/admin/workspaces', requireAuth(), requireScope('admin'), rateLimit(), validate(WorkspaceRequest), async (req, res, next) => {
@@ -498,9 +644,31 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       if (parsed.data.endpoint && !isLocalEndpoint(parsed.data.endpoint)) {
         return res.status(400).json({ error: 'Endpoint is not local or private.' })
       }
+      // The result names exactly what was tested, so the page can tie it to that route and drop it
+      // when the route is edited. A model that does not answer is a normal result here, not a 500.
+      const tested = { adapter: parsed.data.adapter, endpoint: parsed.data.endpoint ?? null, model: parsed.data.model }
       const adapter = createLlm(parsed.data.adapter, parsed.data)
-      const output = await adapter.run('Reply with exactly: local intelligence ready', 'SYSTEM CHECK')
-      res.json({ ok: true, output, runtime: adapter.lastRun })
+      try {
+        const output = await adapter.run('Reply with exactly: local intelligence ready', 'SYSTEM CHECK')
+        res.json({ ok: true, output, runtime: adapter.lastRun, tested })
+      } catch (error) {
+        res.json({ ok: false, error: (error as Error).message, tested })
+      }
+    } catch (e) { next(e) }
+  })
+
+  app.get('/api/admin/llm/providers', requireAuth(), requireScope('admin'), rateLimit(), (_req, res) => {
+    res.json({ providers: LLM_PROVIDERS })
+  })
+
+  app.post('/api/admin/llm/models', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
+    try {
+      const adapter = String(req.body?.adapter || '')
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined
+      if (endpoint && !isLocalEndpoint(endpoint)) {
+        return res.status(400).json({ error: 'Local AI addresses must be localhost, a private network, or a compose service.' })
+      }
+      res.json(await discoverModels(adapter, endpoint))
     } catch (e) { next(e) }
   })
 
@@ -570,18 +738,40 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       }
       const blob = await persistUpload(req.file, req.principal!)
       const { webhookUrl, idempotencyKey: key, captureMeta, ...input } = parsed.data
-      const job = await enqueueTranscribeJob(
-        req.principal!, { ...input, audioBlobId: blob.id }, webhookUrl ?? null,
-        {
-          idempotencyKey: key,
-          captureMeta: {
-            filename: req.file.originalname,
-            mimeType: req.file.mimetype,
-            sizeBytes: req.file.size,
-            ...captureMeta,
+      let job
+      try {
+        job = await enqueueTranscribeJob(
+          req.principal!, { ...input, audioBlobId: blob.id }, webhookUrl ?? null,
+          {
+            idempotencyKey: key,
+            captureMeta: {
+              filename: req.file.originalname,
+              mimeType: req.file.mimetype,
+              sizeBytes: req.file.size,
+              ...captureMeta,
+            },
           },
-        },
-      )
+        )
+      } catch (error: any) {
+        // Only a definite refusal proves no job references this upload. Connection loss or an unknown
+        // error may have happened after the job committed, so keep the blob for later reconciliation.
+        if (isDefiniteNoCommit(error)) await discardUpload(req.principal!, blob)
+        else logWarn('upload.retained_ambiguous', { blobId: blob.id, error: error?.message })
+        // Two requests with the same idempotency key raced past the lookup above: return the winner.
+        if (error?.code === '23505' && key) {
+          const existing = await getPool().query(
+            `SELECT * FROM jobs WHERE org_id = $1 AND ingest_key = $2`, [req.principal!.orgId, key],
+          )
+          if (existing.rows[0]) return res.status(200).json({ job: existing.rows[0], duplicate: true })
+        }
+        throw error
+      }
+      // Same idempotency key as an earlier request: that job already has its audio, so this
+      // upload is unreferenced. Drop it instead of leaving a second copy behind.
+      if (job.input?.audioBlobId && job.input.audioBlobId !== blob.id) {
+        await discardUpload(req.principal!, blob)
+        return res.status(200).json({ job, duplicate: true })
+      }
       res.status(202).json({ job, audioBlob: blob, duplicate: false })
     } catch (e) { next(e) }
     finally { if (tmpPath) unlink(tmpPath).catch(() => {}) }
@@ -912,7 +1102,9 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
     try {
       if (!['owner', 'admin'].includes(req.principal!.role)) return res.status(403).json({ error: 'Admin access required' })
       if (process.env.STRICT_LOCAL_MODE === 'true') return res.status(403).json({ error: 'External webhooks are disabled in strict local mode.' })
-      const hash = createHash('sha256').update(process.env.WEBHOOK_SECRET || 'change-me-webhooks').digest('hex')
+      const secret = webhookSecret()
+      if (!secret) return res.status(409).json({ error: WEBHOOK_SECRET_MISSING })
+      const hash = createHash('sha256').update(secret).digest('hex')
       const row = await getPool().query(
         `INSERT INTO webhooks (org_id, name, url, secret_hash, events)
          VALUES ($1,$2,$3,$4,$5) RETURNING id, name, url, events, created_at`,

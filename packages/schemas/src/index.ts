@@ -82,6 +82,14 @@ export const LoginRequest = z.object({
   email: z.string().email(),
   password: z.string().min(1),
 })
+// Single sign-on (docs/sso.md). GET /api/auth/oidc/config is public.
+export const OidcConfigResponse = z.object({
+  enabled: z.boolean(),
+  displayName: z.string().optional(),
+  passwordLogin: z.boolean(),
+})
+/** POST /api/auth/oidc/exchange: the single-use code from /login/callback#handoff=…; answers with TokenResponse. */
+export const OidcExchangeRequest = z.object({ handoff: z.string().min(1) })
 export const TokenResponse = z.object({
   accessToken: z.string(),
   refreshToken: z.string().optional(),
@@ -137,7 +145,7 @@ export const UpdateTranscriptRequest = z.object({
 })
 
 export const RenameSpeakerRequest = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1, "Give the speaker a name.").max(120),
 })
 
 export const GlossaryTermRequest = z.object({
@@ -173,12 +181,12 @@ export const KnowledgeSearchQuery = z.object({
 })
 
 export const CollectionRequest = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1, "Give the collection a name.").max(120),
   color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#0f8f83'),
 })
 
 export const SavedSearchRequest = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1, "Give the saved search a name.").max(120),
   query: z.record(z.unknown()),
 })
 
@@ -245,7 +253,7 @@ export type IngestRequest = z.infer<typeof IngestRequest>
 // ── API keys / shares ────────────────────────────────────────
 export const ApiKeyScope = z.enum(['transcribe', 'read', 'write', 'export', 'share', 'admin'])
 export const CreateApiKeyRequest = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1, "Give the key a name.").max(120),
   scopes: z.array(ApiKeyScope).min(1).default(['transcribe', 'read']),
 })
 export const CreateShareRequest = z.object({
@@ -260,7 +268,7 @@ export const IntegrationEvent = z.enum([
 export type IntegrationEvent = z.infer<typeof IntegrationEvent>
 
 export const WebhookRequest = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1, "Give the webhook a name.").max(120),
   url: z.string().url(),
   events: z.array(IntegrationEvent).min(1).max(4),
 })

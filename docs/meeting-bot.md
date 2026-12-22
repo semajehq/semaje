@@ -51,11 +51,22 @@ On a machine with a desktop (not the server):
 
 ```bash
 git clone https://github.com/semajehq/semaje-meeting-bot && cd semaje-meeting-bot
-npm ci && npm run login:google        # a browser opens: sign in with the bot's Google account, then close it
+npm ci
+npx playwright install chromium        # or pass --browser "<path to Chrome>"
+npm run login:google                   # sign in with the bot's Google account, then press Enter
 ```
 
-Copy the printed profile directory into the bot's volume (`meetingbotdata`, path
-`/data/profiles/google`) and restart the bot. Use an account made for the bot, not a personal one.
+The script exports one portable `storage-state.json` file. A raw browser profile won't work, because
+Chromium encrypts its cookies with a key tied to your laptop's OS. Copy the file into the bot, from the
+platform directory:
+
+```bash
+docker compose cp ~/.semaje/google-profile/storage-state.json meeting-bot:/data/profiles/google/storage-state.json
+docker compose exec -u root meeting-bot chown node:node /data/profiles/google/storage-state.json
+```
+
+The Meetings page shows the bot as signed in to Google once the file holds a valid session, and the
+bot refreshes it after every Meet run. Use an account made for the bot, not a personal one.
 
 ## Inviting the bot
 

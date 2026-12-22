@@ -8,10 +8,23 @@ import { createServer, type Server } from 'node:http'
 import { _setPool } from '@semaje/db'
 import { signAccessToken, _resetSeed } from '../../auth/src/index.ts'
 import { createApp } from '../src/app.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
 
+// Multipart temp files go to the OS temp dir, never the repo's uploads/ (read when createApp() runs).
+process.env.UPLOAD_TMP_DIR ||= mkdtempSync(joinPath(tmpdir(), 'semaje-api-test-'))
+
+// Credentialed modes refuse placeholder/short secrets (auth/src/secrets.ts).
+process.env.JWT_SECRET ||= 'test-signing-secret-for-gate-tests-only-0123456789'
 const ORG_A = '22222222-2222-4222-8222-222222222222'
 const USER_A = '11111111-1111-4111-8111-111111111111'
 const T_ID = '44444444-4444-4444-8444-444444444444'
+// Current memberships, as the database would report them (tokens are re-checked against this).
+const MEMBERS: Record<string, string> = {
+  [`${USER_A}:${ORG_A}`]: 'owner',
+  ['55555555-5555-4555-8555-555555555555:66666666-6666-4666-8666-666666666666']: 'owner',
+}
 
 // Scriptable fake pg pool: routes by SQL shape.
 const db = {
@@ -26,6 +39,10 @@ const fakePool = {
   },
   query(text: string, values: unknown[] = []) {
     if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return Promise.resolve({ rows: [] })
+    if (text.includes('SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2')) {
+      const role = MEMBERS[`${values[0]}:${values[1]}`]
+      return Promise.resolve({ rows: role ? [{ role }] : [], rowCount: role ? 1 : 0 })
+    }
     if (text.includes('SELECT id FROM orgs ORDER BY created_at')) return Promise.resolve({ rows: [{ id: ORG_A }] })
     if (text.includes('INSERT INTO transcripts')) {
       const row = {
@@ -263,6 +280,25 @@ test('integration status is credential-free and starts with empty routes', async
   assert.deepEqual(body.webhooks, [])
   assert.deepEqual(body.deliveries, [])
   assert.equal(JSON.stringify(body).includes('PASSWORD'), false)
+})
+
+test('adding a webhook without a real WEBHOOK_SECRET is refused with the fix, not signed with a default', async () => {
+  const previous = process.env.WEBHOOK_SECRET, strict = process.env.STRICT_LOCAL_MODE
+  delete process.env.STRICT_LOCAL_MODE
+  try {
+    for (const value of [undefined, 'change-me-webhooks', 'short']) {
+      if (value === undefined) delete process.env.WEBHOOK_SECRET; else process.env.WEBHOOK_SECRET = value
+      const res = await fetch(`${base}/api/integrations/webhooks`, {
+        method: 'POST', headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'route', url: 'https://hooks.example.test/x', events: ['job.succeeded'] }),
+      })
+      assert.equal(res.status, 409, `WEBHOOK_SECRET=${value}`)
+      assert.match(((await res.json()) as { error: string }).error, /Set WEBHOOK_SECRET/)
+    }
+  } finally {
+    if (previous == null) delete process.env.WEBHOOK_SECRET; else process.env.WEBHOOK_SECRET = previous
+    if (strict != null) process.env.STRICT_LOCAL_MODE = strict
+  }
 })
 
 test('garbage token → 401, garbage share token → 404', async () => {

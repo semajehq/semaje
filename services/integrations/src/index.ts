@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises'
+import { webhookSecret, WEBHOOK_SECRET_MISSING } from '../../auth/src/secrets.ts'
 import { join } from 'node:path'
 import nodemailer from 'nodemailer'
 import type pg from 'pg'
@@ -23,7 +24,7 @@ export function integrationStatus() {
       teams: !strictLocal && Boolean(process.env.TEAMS_WEBHOOK_URL),
       email: !strictLocal && Boolean(process.env.SMTP_URL),
     },
-    webhookSigning: !strictLocal && Boolean(process.env.WEBHOOK_SECRET),
+    webhookSigning: !strictLocal && Boolean(webhookSecret()),
     strictLocal,
   }
 }
@@ -42,7 +43,8 @@ async function recordDelivery(
 }
 
 async function postWebhook(url: string, body: string) {
-  const secret = process.env.WEBHOOK_SECRET || 'change-me-webhooks'
+  const secret = webhookSecret()
+  if (!secret) throw new Error(WEBHOOK_SECRET_MISSING)
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       const response = await fetch(url, {

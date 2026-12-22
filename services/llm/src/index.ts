@@ -20,6 +20,16 @@ export interface LlmAdapter {
 
 export interface LlmConfig { endpoint?: string; model?: string }
 
+/** Every configured route failed. 503 so the API shows the reason instead of a generic server error. */
+export class LlmUnavailableError extends Error {
+  readonly status = 503
+  readonly code = 'llm_unavailable'
+  constructor(readonly attempts: string[]) {
+    super(`No local AI model answered, so this step was skipped. Tried ${attempts.join(' | ')}. Check Settings → Local AI.`)
+    this.name = 'LlmUnavailableError'
+  }
+}
+
 export function assemblePrompt(taskPrompt: string, transcriptContext: string): string {
   return `${taskPrompt}\n\n${'═'.repeat(40)}\n\n${transcriptContext}`
 }
@@ -56,7 +66,7 @@ export async function runWithFallback(
       errors.push(`${name}: ${error.message}`)
     }
   }
-  throw new Error(`All local LLM adapters failed. ${errors.join(' | ')}`)
+  throw new LlmUnavailableError(errors)
 }
 
 export function _setLlm(adapter: LlmAdapter | null): void { active = adapter }

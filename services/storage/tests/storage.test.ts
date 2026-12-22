@@ -41,3 +41,14 @@ test('fs adapter cannot presign (API falls back to direct upload)', async () => 
   const fs = tempFs()
   assert.equal(await fs.presignUpload(), null)
 })
+
+test('fs adapter: a key cannot reach a sibling directory that shares the base name as a prefix', async () => {
+  const fs = tempFs()
+  const base = (fs as unknown as { base: string }).base
+  const sibling = `${base.split('/').pop()}-other`
+  await assert.rejects(() => fs.put(`../${sibling}/x.wav`, Buffer.from('x'), 'audio/wav'), /path escape/)
+  await assert.rejects(() => fs.get(`../${sibling}/x.wav`), /path escape/)
+  await assert.rejects(() => fs.get('.'), /path escape/, 'the base directory itself is not an object')
+  await fs.put('org/a/b.wav', Buffer.from('ok'), 'audio/wav')
+  assert.equal((await fs.get('org/a/b.wav')).toString(), 'ok')
+})

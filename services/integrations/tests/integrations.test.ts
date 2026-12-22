@@ -47,7 +47,7 @@ test('strict local mode suppresses every network integration but keeps local del
     NEXTCLOUD_USERNAME: 'team', NEXTCLOUD_PASSWORD: 'secret',
     SLACK_WEBHOOK_URL: 'https://hooks.slack.test/one',
     TEAMS_WEBHOOK_URL: 'https://teams.example.test/one',
-    SMTP_URL: 'smtp://mail.example.test', WEBHOOK_SECRET: 'secret',
+    SMTP_URL: 'smtp://mail.example.test', WEBHOOK_SECRET: 'integration-test-webhook-secret-0123456789',
   })
   try {
     const status = integrationStatus()

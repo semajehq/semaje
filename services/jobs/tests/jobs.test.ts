@@ -68,9 +68,22 @@ test('public job creation cannot use the meeting-bot key namespace or forge a ru
   const never = { query() { throw new Error('must not reach the database') } } as any
   await assert.rejects(enqueueTranscribeJob(principal, input, null, { idempotencyKey: 'meeting-bot:abc' }, never), /reserved/)
   const seen: unknown[][] = []
-  const fake = { async query(_t: string, v: unknown[] = []) { seen.push(v); return { rows: [{ count: 0, id: 'j1' }] } } } as any
+  // enqueue inserts inside a transaction that also locks the audio blob: the fake hands out itself as the client.
+  const fake: any = {
+    async query(_t: string, v: unknown[] = []) { seen.push(v); return { rows: [{ count: 0, id: 'j1' }], rowCount: 1 } },
+    async connect() { return { query: fake.query, release() {} } },
+  }
   await enqueueTranscribeJob(principal, input, null, { captureMeta: { meetingBotRunId: 'x', note: 'ok' } }, fake).catch(() => {})
   const insert = seen.find(v => typeof v[5] === 'string' && String(v[5]).includes('note'))
   assert.ok(insert, 'insert ran')
   assert.doesNotMatch(String(insert![5]), /meetingBotRunId/)
+})
+
+test('worker polling interval: 1 s default, configurable, never below the pg-boss minimum of 0.5 s', async () => {
+  const { jobPollIntervalSec } = await import('../src/worker.ts')
+  assert.equal(jobPollIntervalSec({}), 1)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '0.5' }), 0.5)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '5' }), 5)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: '0.1' }), 1)
+  assert.equal(jobPollIntervalSec({ JOB_POLL_INTERVAL_SEC: 'x' }), 1)
 })

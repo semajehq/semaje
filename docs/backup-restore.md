@@ -24,6 +24,9 @@ writers, verifies checksums, restores Postgres and data/model volumes, reapplies
 and restarts the stack. It writes backed-up configuration to `.env.restored` for manual review; it
 never silently replaces active secrets.
 
+Without Docker, `npm run drill:recovery` checks dump, checksum, restore and byte-identical audio and exports on
+throwaway data (see [operations-runbook.md](operations-runbook.md)).
+
 After restore, check `docker compose ps`, `/api/health`, transcript count, one audio playback, one
 export, and the model manager. Keep a dated restore-drill record outside the server.
 

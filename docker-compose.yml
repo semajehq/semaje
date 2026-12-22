@@ -7,6 +7,21 @@ x-app-env: &app-env
   TTS_URL: http://tts:8012
   TTS_API_TOKEN: ${TTS_API_TOKEN:-}
   AUTH_ADAPTER: ${AUTH_ADAPTER:-single-user}
+  # Single sign-on (docs/sso.md). Blank = off. The web app picks up the mode from the API at runtime.
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+  OIDC_WEB_APP_URL: ${OIDC_WEB_APP_URL:-}
+  OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}
+  OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
+  OIDC_AUTO_JOIN_ROLE: ${OIDC_AUTO_JOIN_ROLE:-}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  OIDC_LINK_EXISTING_EMAIL: ${OIDC_LINK_EXISTING_EMAIL:-false}
+  # The API checks these against AUTH_ADAPTER: single-user (no login) refuses to start if a port is
+  # published beyond loopback (services/api/src/listen.ts). Keep in step with the ports below.
+  SEMAJE_PUBLISHED_BINDS: ${API_BIND_IP:-127.0.0.1},${WEB_BIND_IP:-127.0.0.1}
+  SEMAJE_ALLOW_UNAUTHENTICATED_NETWORK: ${SEMAJE_ALLOW_UNAUTHENTICATED_NETWORK:-false}
   STORAGE_ADAPTER: ${STORAGE_ADAPTER:-fs}
   STORAGE_FS_DIR: /data/blobs
   EXPORTS_DIR: /data/exports
@@ -15,8 +30,9 @@ x-app-env: &app-env
   OLLAMA_URL: http://ollama:11434
   OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
   LLM_FALLBACKS: ${LLM_FALLBACKS:-llama-cpp,claude-local}
-  JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
-  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-webhooks}
+  # Required for AUTH_ADAPTER=local-db/oidc (openssl rand -hex 32). Unset in single-user: random per start.
+  JWT_SECRET: ${JWT_SECRET:-}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}  # required before webhooks can be added; openssl rand -hex 32
   STRICT_LOCAL_MODE: ${STRICT_LOCAL_MODE:-true}
   SHARING_ENABLED: ${SHARING_ENABLED:-true}
   SHARE_LOCAL_ONLY: ${SHARE_LOCAL_ONLY:-false}
@@ -257,6 +273,8 @@ services:
     image: ghcr.io/semajehq/semaje-meeting-bot:${SEMAJE_MEETING_BOT_VERSION:-1.0.0}
     profiles: ["meeting-bot"]
     restart: unless-stopped
+    # Time to finish uploading a recording on stop or upgrade (Docker's default is 10 s, which loses it).
+    stop_grace_period: 2m
     depends_on:
       api:
         condition: service_healthy
