@@ -1,6 +1,6 @@
 // fs adapter — local disk. The smallest self-host deployment (no MinIO).
 import { mkdir, readFile, writeFile, unlink, access } from 'node:fs/promises'
-import { dirname, join, normalize } from 'node:path'
+import { dirname, join, normalize, sep } from 'node:path'
 import type { StorageAdapter, PresignedUpload } from '../index.ts'
 
 export class FsAdapter implements StorageAdapter {
@@ -8,8 +8,10 @@ export class FsAdapter implements StorageAdapter {
   private base = process.env.STORAGE_FS_DIR || join(process.cwd(), 'data', 'blobs')
 
   private resolve(key: string): string {
-    const p = normalize(join(this.base, key))
-    if (!p.startsWith(normalize(this.base))) {
+    const base = normalize(this.base).replace(/[\\/]+$/, '')
+    const p = normalize(join(base, key))
+    // Compare with a trailing separator: '/data/blobs2/x' starts with '/data/blobs' but is outside it.
+    if (!p.startsWith(base + sep)) {
       throw new Error(`Invalid storage key (path escape): ${key}`)
     }
     return p

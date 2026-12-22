@@ -180,12 +180,28 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   }
 
   // ── Health ─────────────────────────────────────────────────
+  // Liveness stays 200 while the process can answer (restarting the API does not fix a database
+  // outage); `database.reachable` and /api/ready report whether requests can actually be served.
+  const databaseReachable = async (): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined
+    try {
+      return await Promise.race([
+        getPool().query('SELECT 1').then(() => true),
+        new Promise<boolean>(r => { timer = setTimeout(() => r(false), 2000) }),
+      ])
+    } catch { return false } finally { clearTimeout(timer) }
+  }
+  app.get('/api/ready', async (_req, res) => {
+    const reachable = await databaseReachable()
+    res.status(reachable ? 200 : 503).json({ ready: reachable, database: { reachable } })
+  })
   app.get('/api/health', async (_req, res) => {
-    const [w, t] = await Promise.all([sttHealth(), ttsHealth()])
+    const [w, t, db] = await Promise.all([sttHealth(), ttsHealth(), databaseReachable()])
     res.json({
       ok: true,
       name: 'semaje',
       mode: process.env.AUTH_ADAPTER || 'single-user',
+      database: { reachable: db },
       stt: { reachable: w.ok === true, backend: w.backend ?? null, engines: w.engines ?? null },
       tts: { reachable: t.ok === true, allowNoncommercial: t.allowNoncommercial ?? null },
       llmAdapter: process.env.LLM_ADAPTER || 'ollama',

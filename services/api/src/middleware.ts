@@ -101,10 +101,18 @@ export function validate<T>(schema: ZodSchema<T>) {
 }
 
 export function errorHandler() {
-  return (err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+  return (err: Error & { status?: number }, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AuthError) return res.status(401).json({ error: err.message })
     if (err instanceof ForbiddenError) return res.status(403).json({ error: err.message })
-    logError('request.failed', { error: err.message, status: err.status || 500 })
-    res.status(err.status || 500).json({ error: err.message || 'Internal error' })
+    const status = err.status || 500
+    logError('request.failed', { error: err.message, status, requestId: req.requestId, path: req.path })
+    // Errors that code raised with a status carry a message written for users. Anything else is
+    // unexpected (database, filesystem, library): its text can name server paths, hosts or SQL, so
+    // the client gets a generic message plus the reference that finds the full error in the log.
+    if (err.status) return res.status(status).json({ error: err.message || 'Request failed' })
+    res.status(500).json({
+      error: `Something went wrong on the server. Try again; if it keeps happening, give your administrator reference ${req.requestId ?? 'unknown'}.`,
+      requestId: req.requestId,
+    })
   }
 }

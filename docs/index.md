@@ -51,5 +51,6 @@ open http://localhost:8080
 - [Quality evaluations](evaluations.md)
 - [Low-cost operations](low-cost-operations.md)
 - [Job durability and recovery](job-durability.md)
+- [Operations runbook: failures and recovery](operations-runbook.md)
 - [Security model and safe defaults](security.md)
 - [Backup and restore](backup-restore.md)
