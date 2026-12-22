@@ -18,6 +18,7 @@
     "retention": "tsx services/admin/src/retention-main.ts",
     "migrate": "node-pg-migrate -m migrations up",
     "drill:recovery": "tsx scripts/drills/recovery-drill.ts",
+    "drill:sso": "tsx scripts/drills/sso-interop.ts",
     "load:test": "tsx scripts/drills/load-test.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=1 \"services/pipeline/tests/*.test.ts\" \"services/llm/tests/*.test.ts\" \"services/storage/tests/*.test.ts\" \"services/auth/tests/*.test.ts\" \"services/admin/tests/*.test.ts\" \"services/observability/tests/*.test.ts\" \"services/evals/tests/*.test.ts\" \"services/transcripts/tests/*.test.ts\" \"services/search/tests/*.test.ts\" \"services/jobs/tests/*.test.ts\" \"services/ingest/tests/*.test.ts\" \"services/desktop/tests/*.test.ts\" \"services/integrations/tests/*.test.ts\" \"services/realtime/tests/*.test.ts\" \"services/api/tests/*.test.ts\" \"services/billing/tests/*.test.ts\" \"services/meeting-bot/tests/*.test.ts\" \"scripts/drills/tests/*.test.ts\" \"services/speech/tests/*.test.ts\"",

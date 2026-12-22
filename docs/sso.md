@@ -117,10 +117,39 @@ Provider notes:
 - `semaje-web/tests/e2e/sso.e2e.mjs` checks the rendered button, the callback hand-off, the fragment being cleared,
   single redemption, error states, SSO-only mode and phone width.
 
+## Tested against a real provider
+
+`npm run drill:sso` runs the API in `AUTH_ADAPTER=oidc` mode against a real Dex and drives Dex's own login page
+in a headless Chromium. Everything runs on 127.0.0.1 in a temp directory: a throwaway Postgres, Dex with
+in-memory storage and two test users, and a stub web app.
+
+```bash
+git clone --depth 1 --branch v2.46.1 https://github.com/dexidp/dex && (cd dex && go build -o dex ./cmd/dex)
+DEX_BIN=$PWD/dex/dex npm run drill:sso -- --out sso-report.json
+```
+
+Dex publishes no macOS binary, and `go install` doesn't work for its v2 tags, so build it from the tag as above.
+
+Result on 2026-12-22 (Dex v2.46.1 built from tag commit `75eb192`, Chromium 159): 6/6 passed.
+
+| Scenario | Result |
+|---|---|
+| First person on an empty server signs in through Dex | Becomes owner. The identity is stored as (Dex issuer, subject). The return path `/library` is kept. No token appears in the URL. |
+| Reusing a hand-off, or replaying the provider callback | Hand-off reuse gets 401. The callback replay gets "This sign-in link has expired or was already used". |
+| The provider's callback delivered to a different browser | "This sign-in was started in a different browser" |
+| A Dex user with no invite | "…no workspace on this server has invited you" |
+| The same user after an invite as viewer | Signs in as viewer |
+| Password sign-in and registration | 403 `sso_only` |
+| `return=//evil.example/steal` | Replaced with `/` |
+
+Mutation check: with the browser-binding comparison disabled, the drill fails ("callback in another browser was
+accepted").
+
+Keycloak and Authelia are not exercised yet. They follow the same standard, but each has its own settings. See
+the provider notes above.
+
 ## Not yet verified
 
-- **No real IdP has been tested.** The flow is tested against a standards-shaped fake. A run against Keycloak,
-  Authelia or Dex would mean installing one, which needs approval.
 - **Single logout is not implemented.** Signing out of Semaje doesn't sign the user out of the IdP. Removing someone
   in the IdP stops new sign-ins. Their current Semaje session lasts until its refresh token is refused; remove the
   member in Semaje to end it now.
