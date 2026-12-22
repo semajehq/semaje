@@ -8,7 +8,7 @@ one as evidence for another:
 |---|---|---|
 | **Listed** | An entry in the shared registry | 1,693 |
 | **Routed** | Requests go to an installed engine whose own language list includes it | 1,674 (1,642 Omnilingual, 32 Whisper) |
-| **Measured** | Transcription accuracy reproduced on real, licensed speech | a handful, below |
+| **Measured** | Transcription accuracy reproduced on real, licensed speech | 7 languages, below |
 
 The 19 listed-but-not-routed entries come only from the MMS-TTS voice list
 (for example `ara_Arab`, `sqi_Latn`, `azj_Latn`, `zlm_Latn`, `kxv_Latn`). No
@@ -102,7 +102,51 @@ make eval-fleurs ARGS="--langs sw_ke,yo_ng,am_et,luo_ke,lg_ug,ha_ng,zu_za --n 10
 The eval fails if any language regresses past `semaje_stt/evals/fleurs_thresholds.json` in semaje-stt,
 or if `auto` ever does worse than forced Whisper on a language where both ran.
 
-## Kikuyu and Dholuo
+## Kenyan languages on WAXAL: full test splits
+
+Run on 2026-12-22 against the default install. That means `omniASR_CTC_300M_v2` through
+`auto` routing, with Whisper `base` forced for comparison, on an Apple M4 CPU. The audio is
+every clip in the public, ungated `google/WaxalNLP` TTS test splits for Kikuyu, Dholuo and
+Swahili, at revision `bc7b22e6177b86aeb9a30f70ebc40b05fcdaf3cf`: 821 recognitions, 0 errors.
+
+How the text was scored:
+- **Normalization:** NFKC, lowercase, punctuation and symbols turned into spaces, diacritics
+  kept. CER ignores spaces.
+- **Clean rows** leave out two kinds of clip:
+  - clips whose audio length doesn't fit the script (`eval_waxal.is_aligned`)
+  - one Kikuyu speaker group known not to read verbatim
+- **95% interval:** a bootstrap over clips (1,000 resamples, seed 7).
+
+| Language | Engine | Clips (speakers) | Audio | CER | 95% CI | WER |
+|---|---|---|---|---|---|---|
+| Swahili | Omnilingual (auto) | 142 (7) | 31.2 min | 7.3% | 5.8–8.9% | 24.0% |
+| Swahili | Whisper `base` (forced) | 142 (7) | 31.2 min | 18.2% | 16.9–19.6% | 87.3% |
+| Dholuo | Omnilingual (auto) | 182 (8) | 33.6 min | 10.4% | 8.3–13.1% | 44.5% |
+| Kikuyu | Omnilingual (auto) | 156 (7) | 36.2 min | 22.5% | 19.2–26.6% | 88.5% |
+
+Clips left out as misaligned: Swahili 57, Dholuo 27, Kikuyu 37. Kikuyu also loses 28 clips from
+the non-verbatim speakers. Counting every clip instead:
+
+| Language | Engine | CER | WER |
+|---|---|---|---|
+| Swahili | Omnilingual | 11.1% | 29.2% |
+| Swahili | Whisper `base` | 21.6% | 86.4% |
+| Dholuo | Omnilingual | 10.5% | 40.7% |
+| Kikuyu | Omnilingual | 37.9% | 114.4% |
+
+What this shows and doesn't show:
+- `auto` routing beats forced Whisper `base` on Swahili. Character accuracy is usable for
+  Swahili and Dholuo.
+- Kikuyu word accuracy is poor on the smallest model: most words contain at least one error.
+- This is read speech from a handful of speakers whose origin isn't verified. It is not
+  evidence of accuracy on Kenyan meetings, with their spontaneous speech, code-switching
+  and crosstalk.
+- Larger models haven't been measured here.
+
+Per-clip results: `waxal-clips.csv`, produced by the eval harness (not committed: it
+contains the dataset's transcripts).
+
+## Kikuyu and Dholuo: earlier 40-clip engine comparison
 
 Measured on Google WAXAL test recordings (identical 40 clips per engine; rows
 whose audio doesn't match the script excluded):
