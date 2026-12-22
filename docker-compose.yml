@@ -7,7 +7,7 @@ x-app-env: &app-env
   TTS_URL: http://tts:8012
   TTS_API_TOKEN: ${TTS_API_TOKEN:-}
   AUTH_ADAPTER: ${AUTH_ADAPTER:-single-user}
-  # Single sign-on (docs/sso.md). Blank = off. The web image must be built with VITE_AUTH_MODE=local-db or oidc.
+  # Single sign-on (docs/sso.md). Blank = off. The web app picks up the mode from the API at runtime.
   OIDC_ISSUER: ${OIDC_ISSUER:-}
   OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
   OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}

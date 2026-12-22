@@ -71,8 +71,9 @@ OIDC_REDIRECT_URI=https://semaje.example.org/api/auth/oidc/callback
 OIDC_DISPLAY_NAME=Example Org SSO
 ```
 
-The web app must be built for team sign-in: `docker build --build-arg VITE_AUTH_MODE=oidc ...`. The published
-image defaults to `single-user`, which has no sign-in page.
+The web app reads the sign-in mode from the server (`mode` in `GET /api/health`), so the same web image serves
+single-user, team and SSO servers. This needs semaje-web with runtime detection (the `main` branch from
+2026-12-16 onward). `VITE_AUTH_MODE` is only the fallback for when the API can't be reached.
 
 Provider notes:
 
