@@ -79,8 +79,6 @@ export const LLM_PROVIDERS: LlmProvider[] = [
     privacy: 'Transcripts would be sent to OpenAI.', cost: 'Paid per token.', note: HOSTED_NOTE },
   { id: 'anthropic', name: 'Anthropic API', kind: 'hosted', connection: 'api-key', adapter: null, discovery: false,
     privacy: 'Transcripts would be sent to Anthropic.', cost: 'Paid per token.', note: HOSTED_NOTE },
-  { id: 'google', name: 'Google Gemini', kind: 'hosted', connection: 'api-key', adapter: null, discovery: false,
-    privacy: 'Transcripts would be sent to Google.', cost: 'Paid per token (free tier with limits).', note: HOSTED_NOTE },
   { id: 'mistral', name: 'Mistral', kind: 'hosted', connection: 'api-key', adapter: null, discovery: false,
     privacy: 'Transcripts would be sent to Mistral.', cost: 'Paid per token.', note: HOSTED_NOTE },
   { id: 'azure-openai', name: 'Azure OpenAI', kind: 'hosted', connection: 'api-key', adapter: null, discovery: false,

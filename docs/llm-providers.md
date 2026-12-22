@@ -17,7 +17,7 @@ else (`isLocalEndpoint`). Discovery lists installed models and never pulls or do
 discovery finds nothing, or can't reach the address, the page says so, and you can still type a model
 name by hand.
 
-## Hosted providers (OpenAI, Anthropic API, Gemini, Mistral, Azure OpenAI, OpenRouter)
+## Hosted providers (OpenAI, Anthropic API, Mistral, Azure OpenAI, OpenRouter)
 
 These appear in the list marked **Not available on this server**. Semaje is local-first by design:
 `services/llm/contract.md` registers no hosted adapter, and a gate test enforces that. Adding one is a
