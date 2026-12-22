@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { createLlm, type LlmAdapter, type LlmRunMeta } from './index.ts'
+import { createLlm, LlmUnavailableError, type LlmAdapter, type LlmRunMeta } from './index.ts'
 
 export const MeetingIntelligence = z.object({
   summary: z.string(),
@@ -73,5 +73,5 @@ export async function runMeetingWithFallback(
       return { result, meta: adapter.lastRun, fallbackUsed: name !== primary.adapter }
     } catch (error: any) { errors.push(`${name}: ${error.message}`) }
   }
-  throw new Error(`All local meeting-intelligence adapters failed. ${errors.join(' | ')}`)
+  throw new LlmUnavailableError(errors)
 }

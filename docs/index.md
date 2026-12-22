@@ -53,4 +53,5 @@ open http://localhost:8080
 - [Job durability and recovery](job-durability.md)
 - [Operations runbook: failures and recovery](operations-runbook.md)
 - [Security model and safe defaults](security.md)
+- [AI providers for enrichment](llm-providers.md)
 - [Backup and restore](backup-restore.md)

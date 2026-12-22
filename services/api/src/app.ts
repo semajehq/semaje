@@ -39,6 +39,7 @@ import {
 import { ttsHealth, ttsSynthesize, ttsVoices, TtsError } from '../../speech/tts-client.ts'
 import { needsLlm, renderPlainTranscript, buildTranscriptContext } from '../../pipeline/src/index.ts'
 import { createLlm, runWithFallback } from '../../llm/src/index.ts'
+import { discoverModels, LLM_PROVIDERS } from '../../llm/src/discovery.ts'
 // @ts-ignore — plain JS prompt library shared with the worker and evals
 import { TASK_DEFINITIONS, CATEGORIES } from '../../llm/src/prompts.js'
 import { runMeetingWithFallback } from '../../llm/src/structured.ts'
@@ -580,9 +581,31 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       if (parsed.data.endpoint && !isLocalEndpoint(parsed.data.endpoint)) {
         return res.status(400).json({ error: 'Endpoint is not local or private.' })
       }
+      // The result names exactly what was tested, so the page can tie it to that route and drop it
+      // when the route is edited. A model that does not answer is a normal result here, not a 500.
+      const tested = { adapter: parsed.data.adapter, endpoint: parsed.data.endpoint ?? null, model: parsed.data.model }
       const adapter = createLlm(parsed.data.adapter, parsed.data)
-      const output = await adapter.run('Reply with exactly: local intelligence ready', 'SYSTEM CHECK')
-      res.json({ ok: true, output, runtime: adapter.lastRun })
+      try {
+        const output = await adapter.run('Reply with exactly: local intelligence ready', 'SYSTEM CHECK')
+        res.json({ ok: true, output, runtime: adapter.lastRun, tested })
+      } catch (error) {
+        res.json({ ok: false, error: (error as Error).message, tested })
+      }
+    } catch (e) { next(e) }
+  })
+
+  app.get('/api/admin/llm/providers', requireAuth(), requireScope('admin'), rateLimit(), (_req, res) => {
+    res.json({ providers: LLM_PROVIDERS })
+  })
+
+  app.post('/api/admin/llm/models', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
+    try {
+      const adapter = String(req.body?.adapter || '')
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined
+      if (endpoint && !isLocalEndpoint(endpoint)) {
+        return res.status(400).json({ error: 'Local AI addresses must be localhost, a private network, or a compose service.' })
+      }
+      res.json(await discoverModels(adapter, endpoint))
     } catch (e) { next(e) }
   })
 
