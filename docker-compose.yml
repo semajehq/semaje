@@ -273,6 +273,8 @@ services:
     image: ghcr.io/semajehq/semaje-meeting-bot:${SEMAJE_MEETING_BOT_VERSION:-1.0.0}
     profiles: ["meeting-bot"]
     restart: unless-stopped
+    # Time to finish uploading a recording on stop or upgrade (Docker's default is 10 s, which loses it).
+    stop_grace_period: 2m
     depends_on:
       api:
         condition: service_healthy
