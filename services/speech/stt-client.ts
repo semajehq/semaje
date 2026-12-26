@@ -47,7 +47,7 @@ async function call(path: string, init: RequestInit & { timeoutMs?: number; requ
   }
 }
 
-export async function sttHealth(): Promise<{ ok: boolean; backend?: string; model?: string; engines?: Record<string, unknown> }> {
+export async function sttHealth(): Promise<{ ok: boolean; backend?: string; model?: string; engines?: Record<string, unknown>; diarization?: { model: string } | null }> {
   try {
     return await call('/health', { timeoutMs: 2000 })
   } catch {
@@ -76,6 +76,8 @@ export interface SttOptions {
   language?: string
   task?: 'transcribe' | 'translate'
   diarize?: boolean
+  /** How many people speak, when known (1-20). */
+  speakers?: number
   engine?: 'auto' | 'whisper' | 'omnilingual'
   channel?: string
   enhance?: boolean
@@ -90,6 +92,7 @@ export async function sttTranscribe(
   if (opts.language) form.append('language', opts.language)
   form.append('task', opts.task || 'transcribe')
   if (opts.diarize) form.append('diarize', 'true')
+  if (opts.diarize && opts.speakers) form.append('speakers', String(opts.speakers))
   if (opts.engine && opts.engine !== 'auto') form.append('engine', opts.engine)
   if (opts.channel) form.append('channel', opts.channel)
   if (opts.enhance) form.append('enhance', 'true')

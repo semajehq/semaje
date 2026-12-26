@@ -59,6 +59,10 @@ export const SttResult = z.object({
     container: z.string(), codec: z.string(), sampleRate: z.number(), channels: z.number(),
     duration: z.number(), bitRate: z.number().nullable(), hasVideo: z.boolean(), channelLayout: z.string().optional(),
   }).optional(),
+  // Where segment speakers came from; backend "none" when the service has no speaker model.
+  diarization: z.object({
+    backend: z.string(), model: z.string().nullable(), speakers: z.number(), reason: z.string().optional(),
+  }).optional(),
   requestId: z.string().optional(),
 })
 export type SttResult = z.infer<typeof SttResult>

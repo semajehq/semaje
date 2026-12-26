@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { buildListQuery, buildGetQuery, buildDeleteQuery } from '../src/queries.ts'
 import { toSRT, toVTT, toMD, toJSON, toActionsCSV, exportTranscript } from '../src/exports.ts'
 import { makeShareToken } from '../src/index.ts'
-import { applyGlossary, cleanupPunctuation, renameSpeakerInSegments, summarizeQuality } from '../src/quality.ts'
+import { applyGlossary, cleanupPunctuation, renameSpeakerInSegments, speakerLabels, summarizeQuality } from '../src/quality.ts'
 
 const ORG = 'org-1'
 const SEGS = [
@@ -119,4 +119,10 @@ test('quality helpers apply glossary, cleanup, confidence, and speaker rename', 
     diarizationCoverage: 1, glossaryMatches: 1,
   })
   assert.equal(renameSpeakerInSegments(clean.segments, 'SPEAKER_00', 'Amina')[0].speaker, 'Amina')
+})
+
+test('speaker names: older ids start at Speaker 1, detected names are kept', () => {
+  const seg = (speaker: string) => ({ start: 0, end: 1, text: 'x', speaker })
+  assert.deepEqual(speakerLabels([seg('SPEAKER_00'), seg('SPEAKER_10'), seg('Speaker 2')]),
+    { SPEAKER_00: 'Speaker 1', SPEAKER_10: 'Speaker 11', 'Speaker 2': 'Speaker 2' })
 })

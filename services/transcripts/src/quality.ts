@@ -57,7 +57,7 @@ export function summarizeQuality(result: SttResult, glossaryMatches = 0) {
 export function speakerLabels(segments: SttSegment[]) {
   return Object.fromEntries(
     [...new Set(segments.map(segment => segment.speaker).filter(Boolean) as string[])]
-      .map(speaker => [speaker, speaker.replace(/^SPEAKER_0*/, 'Speaker ')]),
+      .map(speaker => [speaker, speaker.replace(/^SPEAKER_(\d+)$/, (_, n) => `Speaker ${Number(n) + 1}`)]),
   )
 }
 
