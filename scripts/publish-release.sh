@@ -84,6 +84,11 @@ url=$(gh pr view "$PIN_BRANCH" --json url -q .url 2>/dev/null || true)
   --title "Pin STT 2.1.0, web 2.1.0 and meeting bot 1.0.1" \
   --body "Compose and .env.example defaults move to the images published from semaje-stt v2.1.0, semaje-web v2.1.0 and semaje-meeting-bot v1.0.1. Each image was checked on ghcr.io before this PR was opened.")
 log "pin PR: $url"
+# A new PR has no checks for a few seconds; "no checks reported" is not a failure.
+for _ in $(seq 1 40); do
+  [[ -n "$(gh pr checks "$PIN_BRANCH" --json name -q '.[].name' 2>/dev/null)" ]] && break
+  sleep 15
+done
 gh pr checks "$PIN_BRANCH" --watch --fail-fast || die "pin PR checks failed: $url"
 gh pr merge "$PIN_BRANCH" --merge
 log "DONE: releases published and pins merged"
