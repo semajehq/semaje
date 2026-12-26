@@ -599,14 +599,14 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
   app.post('/api/admin/stt/models/download', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
     try {
       if (!['owner', 'admin'].includes(req.principal!.role)) return res.status(403).json({ error: 'Admin access required' })
-      res.json(await sttDownloadModel(String(req.body?.backend || ''), String(req.body?.model || '')))
+      res.json(await sttDownloadModel(String(req.body?.backend || ''), String(req.body?.model || ''), req.body?.wait !== false))
     } catch (e) { next(e) }
   })
 
   app.post('/api/admin/stt/models/activate', requireAuth(), requireScope('admin'), rateLimit(), async (req, res, next) => {
     try {
       if (!['owner', 'admin'].includes(req.principal!.role)) return res.status(403).json({ error: 'Admin access required' })
-      res.json(await sttActivateModel(String(req.body?.backend || ''), String(req.body?.model || '')))
+      res.json(await sttActivateModel(String(req.body?.backend || ''), String(req.body?.model || ''), req.body?.use !== false))
     } catch (e) { next(e) }
   })
 

@@ -67,8 +67,10 @@ const json = (body: unknown): RequestInit => ({
 })
 
 export const sttModels = () => call('/models')
-export const sttDownloadModel = (backend: string, model: string) => call('/models/download', json({ backend, model }))
-export const sttActivateModel = (backend: string, model: string) => call('/models/activate', json({ backend, model }))
+/** wait=false: the service answers at once and reports progress in GET /models (semaje-stt 2.3.0; older ones wait). */
+export const sttDownloadModel = (backend: string, model: string, wait = true) => call('/models/download', json({ backend, model, wait }))
+/** use=false stops using a single-language model (semaje-stt 2.3.0). */
+export const sttActivateModel = (backend: string, model: string, use = true) => call('/models/activate', json({ backend, model, use }))
 export const sttDeleteModel = (backend: string, model: string) =>
   call(`/models/${encodeURIComponent(backend)}/${encodeURIComponent(model)}`, { method: 'DELETE' })
 
