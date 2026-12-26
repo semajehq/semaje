@@ -6,7 +6,7 @@ import { getPool } from '@semaje/db'
 import { JobInput } from '@semaje/schemas'
 import { getStorage } from '../../storage/src/index.ts'
 import { sttTranscribe } from '../../speech/stt-client.ts'
-import { needsLlm, renderPlainTranscript, buildTranscriptContext } from '../../pipeline/src/index.ts'
+import { needsLlm, renderPlainTranscript, buildTranscriptContext, speakerCount, wantsSpeakers } from '../../pipeline/src/index.ts'
 import { runWithFallback } from '../../llm/src/index.ts'
 import { runMeetingWithFallback } from '../../llm/src/structured.ts'
 import { getWorkspaceLlmConfig } from '../../llm/src/settings.ts'
@@ -62,7 +62,8 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
       audio, blobRow.storage_key.split('/').pop() || 'audio.bin', blobRow.mime_type,
       {
         language: input.language,
-        diarize: input.task === 'diarization' || input.options.speakerLabels === true,
+        diarize: wantsSpeakers(input.task, input.options),
+        speakers: speakerCount(input.options),
         engine: engine === 'whisper' || engine === 'omnilingual' ? engine : 'auto',
         enhance: input.options.enhance === true,
         requestId: `job-${jobId}`,
@@ -84,6 +85,7 @@ export async function processJob(jobId: string, pool: pg.Pool = getPool()): Prom
       languageCode: stt.languageCode ?? null,
       routing: stt.routing ?? null,
       audio: stt.audio ?? null,
+      diarization: stt.diarization ?? null,
       durationSec: stt.duration,
       runtimeSec: Number(runtimeSec.toFixed(3)),
       realtimeFactor: Number((runtimeSec / Math.max(stt.duration, 0.001)).toFixed(3)),

@@ -45,6 +45,15 @@ test('transcribe sends the bearer token, request id and form fields; auto engine
   assert.match(form, /filename="a.wav"/)
 })
 
+test('transcribe sends the number of speakers only when labels are wanted', async () => {
+  reset()
+  for (let i = 0; i < 2; i++) script.push((_q, res) => send(res, 200, { text: '', segments: [] }))
+  await sttTranscribe(Buffer.from('x'), 'a.wav', 'audio/wav', { diarize: true, speakers: 3 })
+  await sttTranscribe(Buffer.from('x'), 'a.wav', 'audio/wav', { speakers: 3 })
+  assert.match(seen[0].body.toString('latin1'), /name="speakers"\r\n\r\n3/)
+  assert.doesNotMatch(seen[1].body.toString('latin1'), /name="speakers"/)
+})
+
 test('transcribe retries a busy service after Retry-After, then succeeds', async () => {
   reset()
   script.push((_q, res) => send(res, 503, { code: 'busy', error: 'busy' }, { 'retry-after': '0' }))

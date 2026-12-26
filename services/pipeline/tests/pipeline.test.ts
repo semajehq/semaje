@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   needsLlm, formatTimestamp, renderPlainTranscript,
-  buildTranscriptContext, TIMING_TASKS,
+  buildTranscriptContext, speakerCount, TIMING_TASKS, wantsSpeakers,
 } from '../src/index.ts'
 
 const stt = {
@@ -20,8 +20,8 @@ test('plain transcription does NOT call the LLM', () => {
   assert.equal(needsLlm('transcription', { timestamps: true }), false)
 })
 
-test('transcription with speaker labels or polish DOES call the LLM', () => {
-  assert.equal(needsLlm('transcription', { speakerLabels: true }), true)
+test('speaker labels come from the voices, never from an LLM reading the text; polish does call it', () => {
+  assert.equal(needsLlm('transcription', { speakerLabels: true }), false)
   assert.equal(needsLlm('transcription', { polish: true }), true)
 })
 
@@ -65,4 +65,39 @@ test('buildTranscriptContext includes segment timestamps for timing tasks', () =
   const ctx = buildTranscriptContext('subtitles', stt)
   assert.match(ctx, /\[00:00:00\.000 --> 00:00:02\.500\] hello world/)
   assert.match(ctx, /\[00:00:02\.500 --> 00:00:06\.000\] this is a test/)
+})
+
+const talk = {
+  text: 'How are you? Fine. And you?', language: 'en',
+  segments: [
+    { start: 0, end: 2, text: 'How are you?', speaker: 'Speaker 1' },
+    { start: 62, end: 63, text: 'Fine.', speaker: 'Speaker 2' },
+    { start: 63, end: 65, text: 'And you?', speaker: 'Speaker 2' },
+  ],
+}
+
+test('labelled segments render one paragraph per turn, and only when labels are wanted', () => {
+  assert.equal(renderPlainTranscript(talk, { speakerLabels: true }), 'Speaker 1: How are you?\nSpeaker 2: Fine. And you?')
+  assert.equal(renderPlainTranscript(talk, { speakerLabels: true, timestamps: true }),
+    '[00:00] Speaker 1: How are you?\n[01:02] Speaker 2: Fine. And you?')
+  assert.equal(renderPlainTranscript(talk, {}), talk.text)
+})
+
+test('without detected speakers the text is plain: nobody is invented', () => {
+  assert.equal(renderPlainTranscript(stt, { speakerLabels: true }), stt.text)
+  assert.doesNotMatch(buildTranscriptContext('summary', stt), /Speaker/)
+})
+
+test('LLM tasks are told who spoke', () => {
+  assert.match(buildTranscriptContext('meeting', talk), /detected from the voices[^]*TRANSCRIPT:\nSpeaker 1: How are you\?\nSpeaker 2: Fine\. And you\?/)
+  assert.match(buildTranscriptContext('interview', talk), /\[00:01:02\.000 --> 00:01:03\.000\] Speaker 2: Fine\./)
+})
+
+test('speakerCount accepts 1-20 and ignores anything else', () => {
+  assert.equal(speakerCount({ speakerCount: 3 }), 3)
+  assert.equal(speakerCount({ speakerCount: '2' }), 2)
+  for (const bad of [0, 21, 1.5, 'many', null, undefined]) assert.equal(speakerCount({ speakerCount: bad }), undefined)
+  assert.equal(wantsSpeakers('transcription', { speakerLabels: true }), true)
+  assert.equal(wantsSpeakers('diarization'), true)
+  assert.equal(wantsSpeakers('summary', {}), false)
 })

@@ -37,7 +37,7 @@ import {
   sttActivateModel, sttDeleteModel, sttLanguages, SttError,
 } from '../../speech/stt-client.ts'
 import { ttsHealth, ttsSynthesize, ttsVoices, TtsError } from '../../speech/tts-client.ts'
-import { needsLlm, renderPlainTranscript, buildTranscriptContext } from '../../pipeline/src/index.ts'
+import { needsLlm, renderPlainTranscript, buildTranscriptContext, speakerCount, wantsSpeakers } from '../../pipeline/src/index.ts'
 import { createLlm, runWithFallback } from '../../llm/src/index.ts'
 import { discoverModels, LLM_PROVIDERS } from '../../llm/src/discovery.ts'
 // @ts-ignore — plain JS prompt library shared with the worker and evals
@@ -205,7 +205,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
       name: 'semaje',
       mode: process.env.AUTH_ADAPTER || 'single-user',
       database: { reachable: db },
-      stt: { reachable: w.ok === true, backend: w.backend ?? null, engines: w.engines ?? null },
+      stt: { reachable: w.ok === true, backend: w.backend ?? null, engines: w.engines ?? null, diarization: w.diarization ?? null },
       tts: { reachable: t.ok === true, allowNoncommercial: t.allowNoncommercial ?? null },
       llmAdapter: process.env.LLM_ADAPTER || 'ollama',
     })
@@ -1239,7 +1239,8 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
         await readFile(filePath!), req.file.originalname || 'audio.bin',
         req.file.mimetype, {
           language: req.body.language || undefined,
-          diarize: task === 'diarization' || options.speakerLabels === true,
+          diarize: wantsSpeakers(task, options),
+          speakers: speakerCount(options),
           engine: engine === 'whisper' || engine === 'omnilingual' ? engine : 'auto',
           channel: req.body.channel || undefined,
           enhance: req.body.enhance === 'true' || options.enhance === true,
@@ -1281,7 +1282,7 @@ export function createApp(opts: { enableJobs?: boolean } = {}): Express {
         stt: {
           language: stt.language, languageCode: stt.languageCode ?? null, languageName: stt.languageName ?? null,
           duration: stt.duration, segments: stt.segments, engine: stt.engine ?? null, model: stt.model,
-          routing: stt.routing ?? null, audio: stt.audio ?? null,
+          routing: stt.routing ?? null, audio: stt.audio ?? null, diarization: stt.diarization ?? null,
         },
         qualityMeta,
         speakerLabels: speakerLabels(stt.segments),

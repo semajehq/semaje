@@ -85,13 +85,14 @@ services:
   # Speech-to-text (semajehq/semaje-stt): Whisper + Omnilingual ASR (1,600+ languages). First start
   # downloads models into the sttmodels volume; readiness waits for them.
   stt:
-    image: ghcr.io/semajehq/semaje-stt:${SEMAJE_STT_VERSION:-2.1.0}
+    image: ghcr.io/semajehq/semaje-stt:${SEMAJE_STT_VERSION:-2.2.0}
     restart: unless-stopped
     environment:
       STT_ROUTING: ${STT_ROUTING:-auto}
       STT_WHISPER_BACKEND: faster-whisper
       STT_WHISPER_MODEL: ${STT_WHISPER_MODEL:-base}
       STT_OMNILINGUAL_MODEL: ${STT_OMNILINGUAL_MODEL:-omniASR_CTC_300M_v2}
+      STT_DIARIZATION_MODEL: ${STT_DIARIZATION_MODEL:-}
       STT_DEVICE: ${STT_DEVICE:-cpu}
       STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-int8}
       STT_MAX_CONCURRENCY: ${STT_MAX_CONCURRENCY:-1}
@@ -257,7 +258,7 @@ services:
 
   # Web app (semajehq/semaje-web): nginx serving the app, proxying /api and /ws to api.
   frontend:
-    image: ghcr.io/semajehq/semaje-web:${SEMAJE_WEB_VERSION:-2.1.0}
+    image: ghcr.io/semajehq/semaje-web:${SEMAJE_WEB_VERSION:-2.3.0}
     restart: unless-stopped
     environment:
       SEMAJE_API_UPSTREAM: api:3001
