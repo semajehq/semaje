@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { sttHealth, sttTranscribe, sttLanguages, sttDeleteModel, SttError } from '../stt-client.ts'
+import { sttHealth, sttTranscribe, sttLanguages, sttDeleteModel, sttDownloadModel, sttActivateModel, SttError } from '../stt-client.ts'
 import { ttsHealth, ttsSynthesize, ttsVoices, TtsError } from '../tts-client.ts'
 
 type Seen = { method: string; url: string; auth?: string; requestId?: string; body: Buffer; contentType?: string }
@@ -91,6 +91,18 @@ test('model paths are URL-encoded so names cannot change the route', async () =>
   await sttDeleteModel('whisper', '../../models/activate')
   assert.equal(seen[0].method, 'DELETE')
   assert.equal(seen[0].url, '/models/whisper/..%2F..%2Fmodels%2Factivate')
+})
+
+test('model downloads can run in the background and a model can be switched off', async () => {
+  reset()
+  await sttDownloadModel('faster-whisper', 'base.en', false)
+  await sttActivateModel('faster-whisper', 'base.en', false)
+  await sttActivateModel('faster-whisper', 'base')
+  assert.deepEqual(seen.map(s => JSON.parse(s.body.toString())), [
+    { backend: 'faster-whisper', model: 'base.en', wait: false },
+    { backend: 'faster-whisper', model: 'base.en', use: false },
+    { backend: 'faster-whisper', model: 'base', use: true },
+  ])
 })
 
 test('synthesize posts JSON with the token and passes back only x-semaje-* headers', async () => {
